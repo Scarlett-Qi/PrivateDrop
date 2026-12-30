@@ -30,7 +30,9 @@
 
 ## 🚀 用 Docker 部署
 
-在 Ubuntu 服务器上准备好 Git、Docker Engine 和支持 `--wait` 的 Docker Compose v2。
+**Portainer** 可直接使用 [GHCR 镜像](https://github.com/Scarlett-Qi/PrivateDrop/pkgs/container/privatedrop) `ghcr.io/scarlett-qi/privatedrop:latest`，自动匹配 Linux amd64 和 arm64。新建 Stack 使用 [compose.ghcr.yaml](compose.ghcr.yaml)，已有部署请按[更新说明](GUIDE.md#portainer)保留原配置。
+
+**从源码安装**时，在 Ubuntu 服务器上准备好 Git、Docker Engine 和支持 `--wait` 的 Docker Compose v2。
 
 ```bash
 git clone https://github.com/Scarlett-Qi/PrivateDrop.git

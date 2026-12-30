@@ -1,0 +1,25 @@
+services:
+  app:
+    image: ghcr.io/scarlett-qi/privatedrop:latest
+    pull_policy: always
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18790:8787"
+    volumes:
+      - data:/data
+    environment:
+      KEEP_DAYS: "7"
+      QUOTA_GIB: "20"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 100
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+volumes:
+  data: {}

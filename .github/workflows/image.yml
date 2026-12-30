@@ -1,0 +1,86 @@
+name: Publish Docker image
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ghcr-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check stable release tag and select image names
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(jq -r .version package.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$GITHUB_REF_NAME" == "v$version" ]]
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+          newest=$(git tag --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed -n '1p')
+          echo "NEWEST=$newest" >> "$GITHUB_ENV"
+
+      - name: Run tests with the Dockerfile's Node version
+        run: |
+          base=$(awk '/^FROM / {print $2; exit}' Dockerfile)
+          docker run --rm --network none -v "$PWD:/src:ro" -w /src "$base" node --test tests/*.test.mjs
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Test both platforms before publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            docker buildx build --platform "linux/$arch" --load -t "test:$arch" .
+            id=$(docker run -d --platform "linux/$arch" --network none --read-only \
+              --cap-drop ALL --security-opt no-new-privileges --volume /data \
+              --health-interval 2s --health-timeout 10s --health-retries 10 "test:$arch")
+            trap 'docker rm -fv "$id" >/dev/null' EXIT
+            for i in {1..45}; do
+              state=$(docker inspect -f '{{.State.Health.Status}}' "$id")
+              [[ "$state" == starting ]] || break
+              sleep 2
+            done
+            [[ "$state" == healthy ]]
+            docker exec "$id" test -s /data/setup-code
+            docker rm -fv "$id" >/dev/null
+            trap - EXIT
+          done
+
+      - name: Push one multi-platform image to GHCR
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          tags=(-t "$IMAGE:$VERSION")
+          if [[ "$GITHUB_REF_NAME" == "$NEWEST" ]]; then
+            tags+=(-t "$IMAGE:latest")
+          fi
+          docker buildx build --platform linux/amd64,linux/arm64 --push "${tags[@]}" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$VERSION" .
+          docker buildx imagetools inspect "$IMAGE:$VERSION" --raw | jq -e '
+            [.manifests[].platform | select(.os=="linux") | .architecture] |
+            contains(["amd64", "arm64"])'

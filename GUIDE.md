@@ -42,7 +42,33 @@ curl -fsS http://127.0.0.1:18790/healthz
 
 ## Portainer
 
-以下步骤适用于 Docker Standalone。先在目标主机准备与 CPU 架构匹配的镜像。
+### 从 GitHub 拉取镜像
+
+以下步骤适用于 Docker Standalone。公开镜像无需登录，Docker 会自动选择 Linux amd64 或 arm64。
+
+| 标签 | 适用场景 |
+| --- | --- |
+| `ghcr.io/scarlett-qi/privatedrop:latest` | 手动重新拉取时更新到最新稳定版 |
+| `ghcr.io/scarlett-qi/privatedrop:0.4.2` | 固定在指定版本，升级时手动修改版本号 |
+
+**新建 Stack**　进入 **Stacks → Add stack → Web editor**，粘贴 [compose.ghcr.yaml](compose.ghcr.yaml) 并部署。默认入口只允许宿主机访问。容器健康后，在 Console 选 `/bin/sh`，执行 `cat /data/setup-code`，再按[访问配置](#https-与-cloudflare-tunnel)设置 HTTPS。
+
+**从本地镜像迁移**　先[备份数据卷](#备份与恢复)，打开原 Stack 的 Editor，仅替换 `services.app` 下这两行。
+
+```yaml
+    image: ghcr.io/scarlett-qi/privatedrop:latest
+    pull_policy: always
+```
+
+保留原 Stack 名、数据卷、端口、环境变量和完整的 `command`。ARM64 主机可以保留 `platform: linux/arm64`。使用软路由 Tunnel 和 Lucky 双入口时，请保留两条端口映射及来源限制，不要用默认模板覆盖原 Stack。
+
+**日后更新**　备份后点 **Update the stack**，开启 **Re-pull image and redeploy**，再点 **Update**。等待容器健康，刷新各端并检查原有消息。使用 `latest` 不会定时更新运行中的容器。需要锁定版本时，将 `latest` 换成具体版本号。
+
+在命令行使用仓库的 GHCR 模板时，运行 `docker compose -f compose.ghcr.yaml up -d --pull always --wait`。后续也要指定同一文件和项目名。
+
+### 使用本地镜像
+
+无法连接 GHCR 时，可选择以下方式准备本地镜像。
 
 - **从源码构建**　按照上面的步骤克隆仓库并进入目录，执行 `docker build -t privatedrop:0.4.2 .`。用 Portainer 部署时跳过 `sh install.sh`。
 - **导入本地镜像**　如有离线包，在 **Images → Import** 导入对应架构的镜像。也可在 x86_64 主机运行 `docker load -i privatedrop-amd64.tar.gz`。不要把 amd64 镜像直接部署到 ARM64 主机。
@@ -51,7 +77,7 @@ curl -fsS http://127.0.0.1:18790/healthz
 2. 粘贴 [compose.yaml](compose.yaml)，确保 `image` 与本地标签一致，保留 `pull_policy: never`，然后部署。
 3. 等容器健康后，进入 **Containers → 对应容器 → Console**，选择 `/bin/sh`，执行 `cat /data/setup-code`。在可信终端读取，别把初始化码发给别人。
 
-### 已有 ARM64 软路由部署包的升级方法
+### 继续使用 ARM64 离线包升级
 
 如果使用独立提供的 ARM64 Portainer 镜像和软路由 Stack，在 Images → Import 上传 `privatedrop-0.4.2-arm64.tar.gz`。打开原有 Stack 的 Editor，将 app 服务的镜像改为 `privatedrop:0.4.2-arm64`，保留 `platform: linux/arm64`、`pull_policy: never`、原来的设备地址、端口、启动命令及数据卷。点 Update the stack，关闭重新拉取镜像。如果使用 Lucky 与 Tunnel 双入口，请保留原来的 18790 和 18791 两条映射及完整启动命令，只改镜像标签。容器健康后刷新各端页面。不要把这个 Stack 替换成默认的仅本机配置。
 
@@ -154,6 +180,8 @@ docker compose -f compose.yaml -f tunnel.example.yaml up -d
 
 ### 升级
 
+使用 GHCR 时按 [Portainer 更新步骤](#portainer)操作。以下是本地镜像的升级方法。
+
 从 0.1.0、0.2.0、0.3.x、0.4.0 或 0.4.1 升级时，请先备份数据卷和原有配置。保持原 Compose 项目名、数据卷名、端口、环境变量和域名。用新版安装包中的镜像或本地构建的镜像替换旧版，将原有 Compose 的镜像标签改为 `privatedrop:0.4.2`，更新原 Stack 或执行 `docker compose up -d`。启动后刷新各端所有标签页，仍使用原网址和浏览器时无需重新配对。启用应用锁前请关闭旧版本页面。完成主设备转让后，请使用 0.4.0 或更新版本。旧版无法读取转让时生成的主设备密钥包。回滚数据卷也会恢复备份时的旧设备权限和恢复码，请谨慎处理。
 
 ### 备份与恢复
@@ -186,3 +214,9 @@ tar -tzf privatedrop-backup.tar.gz
 [本机 PIN 解锁](preview/pin-lock.png) · [长按图片](preview/press.png)
 
 [新设备扫码配对](preview/pair-scan.png)
+
+## 发布镜像
+
+维护者将 `package.json` 和部署配置更新到一致的版本并合入 `main` 后，推送对应的稳定版 Git 标签（格式为 `v主版本.次版本.修订号`）。[发布流程](.github/workflows/image.yml)会检查版本、运行测试并启动两种架构的容器。检查通过后发布版本标签，只有最高的稳定版本还会更新 `latest`。普通提交不会触发发布。
+
+首次发布到新账号时，请在 GitHub Packages 中单独确认镜像包的可见性，再测试匿名拉取。
