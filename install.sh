@@ -10,7 +10,7 @@ if [ -f privatedrop-amd64.tar.gz ] && { [ "$arch" = "x86_64" ] || [ "$arch" = "a
     docker load -i privatedrop-amd64.tar.gz
 else
     echo '正在从源代码构建镜像，需要拉取 Node 24 基础镜像。'
-    docker build -t privatedrop:0.4.2 .
+    docker build -t privatedrop:0.5.0 .
 fi
 docker compose -f compose.yaml up -d --wait --wait-timeout 60
 echo 'PrivateDrop 已运行。默认入口 http://127.0.0.1:18790 仅限服务器本机。'

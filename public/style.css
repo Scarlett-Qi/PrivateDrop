@@ -1731,3 +1731,113 @@ textarea::placeholder {
     }
   }
 }
+
+/* The badge opens the same controls as the per-browser preference. */
+#sync {
+  justify-content: flex-start;
+  white-space: nowrap;
+}
+#routeLabel {
+  font-weight: 500;
+}
+#routeLabel:not(:empty)::before {
+  content: '· ';
+}
+.sync.off #routeLabel {
+  display: none;
+}
+.network-panel {
+  display: grid;
+  gap: 15px;
+}
+.network-panel label,
+.network-panel p {
+  margin: 0;
+}
+.network-panel p {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--sub);
+}
+.network-panel select {
+  margin-top: 6px;
+}
+.network-panel #routeDetail {
+  margin-top: -9px;
+}
+.current-route,
+.route-lines > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+}
+.current-route {
+  background: var(--tint);
+  color: var(--accent);
+  border-radius: 14px;
+}
+.current-route svg {
+  width: 26px;
+  height: 26px;
+}
+.current-route small,
+.current-route strong {
+  display: block;
+}
+.current-route strong {
+  font-size: 18px;
+}
+.current-route .soft {
+  margin-left: auto;
+  padding: 9px 11px;
+  font-size: 13px;
+  background: var(--surface);
+}
+.route-lines {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.route-lines > div {
+  justify-content: space-between;
+  font-size: 14px;
+}
+.route-lines > div + div {
+  border-top: 1px solid var(--line);
+}
+.route-lines strong {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--sub);
+}
+@media (max-width: 740px) {
+  #search {
+    flex: 1;
+    min-width: 0;
+  }
+  #search input {
+    min-width: 0;
+  }
+  #sync {
+    gap: 3px;
+  }
+}
+@media (max-width: 415px) {
+  #sync:not(.off) span {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  #routeLabel:not(:empty)::before {
+    content: '加密 · ';
+  }
+  .current-route {
+    gap: 8px;
+    padding: 10px;
+  }
+  .current-route strong {
+    font-size: 16px;
+  }
+}

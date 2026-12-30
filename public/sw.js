@@ -59,6 +59,19 @@ async function stream(req, id, save, page) {
   }
 }
 async function response(req, id, save, local, port) {
+  const controller = new AbortController();
+  const io = {
+    plan: local.route || {},
+    fallback(target) {
+      io.plan = { ...io.plan, direct: '' };
+      port?.postMessage({ fallback: target });
+    },
+  };
+  if (port)
+    port.onmessage = ({ data }) => {
+      if (data?.route) io.plan = data.route;
+      else controller.abort();
+    };
   const [state, row] = await Promise.all(
     ['state', 'item/' + id].map((p) => api(p, { token: local.token })),
   );
@@ -95,13 +108,11 @@ async function response(req, id, save, local, port) {
       "attachment; filename*=UTF-8''" + encodeURIComponent(data.file.name).replace(/'/g, '%27');
   if (range) headers['Content-Range'] = 'bytes ' + start + '-' + end + '/' + size;
   let i = Math.floor(start / CHUNK);
-  const controller = new AbortController();
-  if (port) port.onmessage = () => controller.abort();
   const body = new ReadableStream({
     async pull(out) {
       const pos = i * CHUNK;
       try {
-        const data = await chunkData(local, row, key, i++, controller.signal);
+        const data = await chunkData(local, row, key, i++, controller.signal, io);
         out.enqueue(data.subarray(Math.max(0, start - pos), Math.min(CHUNK, end - pos + 1)));
         const done = pos + data.length > end;
         if (save)

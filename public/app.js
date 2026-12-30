@@ -20,9 +20,11 @@ import {
   partLabel,
   CHUNK,
   chunkData,
+  routedChunk,
   b64,
   digest,
 } from './core.js';
+import { network, modes, labels } from './network.js';
 import { acceptTransfer, finishTransfer } from './transfer.js';
 import { stageCredential, openCredential, protect, unlock } from './lock.js';
 import { mountInstall } from './install.js';
@@ -754,11 +756,70 @@ function bindDeviceActions() {
       }),
   );
 }
+const routes = network(() => !leaving && me?.token, drawNetwork);
+function drawNetwork({ mode, plan, primary, enabled, primaryMs, directMs, checking, failed }) {
+  if (leaving) return;
+  const active = labels[plan.active];
+  $('routeLabel').textContent = active;
+  $('sync').title = '端到端加密 · 附件线路：' + active;
+  if ($('networkSummary')) $('networkSummary').textContent = modes[mode][0] + ' · ' + active;
+  for (const port of streams) port.postMessage({ route: plan });
+  if (!$('routeMode')) return;
+  $('routeMode').value = mode;
+  $('routeDetail').textContent = modes[mode][1];
+  $('networkActive').textContent = active;
+  $('networkState').textContent = plan.active === 'blocked' ? '附件传输已暂停' : '附件传输线路';
+  $('networkHint').textContent =
+    plan.active === 'blocked'
+      ? '请切换到对应网络，或选择智能模式后重试。'
+      : primaryMs === null
+        ? '主站连接异常，请检查网络。登录、配对和消息同步需要主站。'
+        : !enabled
+          ? '服务器尚未配置 IPv6 直连入口。当前使用主站，原有配对不受影响。'
+          : failed && ['auto', 'prefer'].includes(mode)
+            ? 'IPv6 暂不可用，已使用主站。网络变化后会重新检测。'
+            : '仅加密附件分块使用所选线路。登录、配对和消息同步始终通过主站。';
+  const ms = (value) => (value == null ? (value === null ? '不可达' : '未检测') : value + ' ms');
+  $('routePrimary').textContent = labels[primary] + (primary === 'origin' ? '' : ' · 主站');
+  $('primaryTime').textContent = ms(primaryMs);
+  $('directTime').textContent = enabled ? ms(directMs) : '未配置';
+  $('retryRoute').disabled = checking;
+  $('retryRoute').textContent = checking ? '正在检测…' : '重新检测';
+}
+function networkPanel() {
+  if (!ring) return;
+  rail(false);
+  modal(
+    '<h2>网络与连接</h2><section class="network-panel">' +
+      '<div class="current-route">' +
+      icon('route') +
+      '<div><small id="networkState"></small><strong id="networkActive"></strong></div>' +
+      '<button id="retryRoute" class="soft"></button></div>' +
+      '<label>连接模式<select id="routeMode">' +
+      Object.entries(modes)
+        .map(([id, [name]]) => '<option value="' + id + '">' + name + '</option>')
+        .join('') +
+      '</select></label>' +
+      '<p id="routeDetail"></p><div class="route-lines">' +
+      '<div><span id="routePrimary"></span><strong id="primaryTime"></strong></div>' +
+      '<div><span>IPv6 直连</span><strong id="directTime"></strong></div></div>' +
+      '<p id="networkHint" role="status"></p><button id="backSettings" class="soft">返回空间设置</button></section>',
+  );
+  $('routeMode').onchange = (e) => routes.choose(e.target.value);
+  click('retryRoute', () => routes.refresh(true));
+  click('backSettings', settings);
+  drawNetwork(routes.snapshot());
+  routes.refresh();
+}
+click('sync', networkPanel);
 function settings() {
   rail(false);
   modal(
     '<h2>空间设置</h2><section id="appearance"></section>' +
       '<section class="preferences">' +
+      '<div>' +
+      icon('route') +
+      '<div><h3>网络与连接</h3><p id="networkSummary"></p></div><button class="soft" id="network">管理</button></div>' +
       '<div>' +
       icon('lock') +
       '<div><h3>本机应用锁</h3><p>' +
@@ -792,6 +853,8 @@ function settings() {
       formatSize(state.quota) +
       '。退出前请确认已保存主设备恢复码。</p><button class="soft danger" id="forget">退出此浏览器</button>',
   );
+  click('network', networkPanel);
+  drawNetwork(routes.snapshot());
   mountInstall(installHelp);
   click('managePin', managePin);
   if ($('retention')) click('retention', retentionSettings);
@@ -1001,6 +1064,7 @@ async function sync(force = false) {
     const priorTransfer = state?.transfer;
     const s = await req('state?r=' + (force ? '' : lastRev));
     status(false);
+    routes.observe(s.routes);
     if (s.same) return;
     const newRoster = !state || !ring || state.v !== s.v;
     const newProfiles = newRoster || JSON.stringify(s.profiles) !== JSON.stringify(state.profiles);
@@ -1137,7 +1201,7 @@ function downloadMeter(m) {
     if (done) setTimeout(() => el.remove(), 1400);
   };
 }
-navigator.serviceWorker?.addEventListener('message', (e) => {
+navigator.serviceWorker?.addEventListener('message', async (e) => {
   if (
     e.source !== navigator.serviceWorker.controller ||
     e.data?.kind !== 'transfer' ||
@@ -1147,27 +1211,38 @@ navigator.serviceWorker?.addEventListener('message', (e) => {
     leaving
   )
     return;
+  // Keep the worker's four-second session handshake bounded on slow networks.
+  await Promise.race([routes.ready(), new Promise((done) => setTimeout(done, 2750))]);
+  if (leaving || !me?.token) return;
   const m = all.find((m) => m.id === e.data.id);
   if (!m?.data.file) return;
   const port = e.ports[0];
   const update = e.data.save ? downloadMeter(m) : null;
   streams.add(port);
   port.onmessage = ({ data }) => {
+    if (data.fallback) return routes.fallback(data.fallback);
     if (!leaving) update?.(data);
     if (data.error || data.cancelled || data.done) {
       streams.delete(port);
       port.close();
     }
   };
-  port.postMessage({ id: me.id, key: me.key, v: me.v, token: me.token });
+  port.postMessage({
+    id: me.id,
+    key: me.key,
+    v: me.v,
+    token: me.token,
+    route: routes.snapshot().plan,
+  });
 });
-function transferChunk(path, cipher, signal, onProgress) {
+function transferChunk(path, cipher, signal, onProgress, required) {
   // XHR supplies upload progress within a 4 MiB chunk. Only ciphertext leaves the page.
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', '/api/' + path);
     xhr.setRequestHeader('Authorization', 'Bearer ' + me.token);
     xhr.setRequestHeader('X-Private-Drop', '1');
+    if (required) xhr.setRequestHeader('X-Drop-Route', required);
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
     xhr.responseType = 'json';
     xhr.timeout = 120000;
@@ -1311,10 +1386,12 @@ $('search').querySelector('input').oninput = () => render(true);
 async function smallBlob(m, update) {
   if (m.size > 96 * 1024 * 1024)
     throw Error('大文件需要浏览器流式下载支持，请在 Chrome 或 Edge 中通过 HTTPS 重新打开');
+  await routes.ready();
   const parts = [],
+    io = routes.connection(),
     key = await aes(m.data.file.key);
   for (let i = 0; i < Math.ceil(m.size / CHUNK); i++) {
-    parts.push(await chunkData(me, m, key, i));
+    parts.push(await chunkData(me, m, key, i, undefined, io));
     const bytes = Math.min((i + 1) * CHUNK, m.size);
     update?.({ bytes, total: m.size, done: bytes === m.size });
   }
@@ -1629,7 +1706,11 @@ async function upload(j) {
     await clearResume(j.id);
     return;
   }
+  if (routes.snapshot().plan.active === 'blocked')
+    throw Error('当前入口不符合线路限制，请切换网络或连接模式');
   const have = new Set((await post('start', meta)).parts);
+  await routes.ready();
+  const io = routes.connection();
   const key = await aes(j.raw);
   const n = Math.ceil(file.size / CHUNK);
   const started = performance.now();
@@ -1657,9 +1738,29 @@ async function upload(j) {
         if (j.stop) throw Error('已暂停');
         j.controller = new AbortController();
         try {
-          await transferChunk('blob/' + j.id + '/' + i, cipher, j.controller.signal, (fraction) => {
-            progress(i * CHUNK + fraction * data.byteLength, sent + fraction * data.byteLength);
-          });
+          const signal = j.controller.signal;
+          await routedChunk(
+            io,
+            me.token,
+            j.id,
+            i,
+            signal,
+            (path, required) =>
+              transferChunk(
+                path,
+                cipher,
+                signal,
+                (fraction) => {
+                  progress(
+                    i * CHUNK + fraction * data.byteLength,
+                    sent + fraction * data.byteLength,
+                  );
+                },
+                required,
+              ),
+            null,
+            cipher,
+          );
           sent += data.byteLength;
           break;
         } catch (e) {
@@ -1808,14 +1909,14 @@ async function start() {
     throw Error('请使用独立的 HTTPS 域名，或在本机通过 localhost 访问。');
   if ('serviceWorker' in navigator) {
     try {
-      await navigator.serviceWorker.register('/sw.js?v=3', {
+      await navigator.serviceWorker.register('/sw.js?v=4', {
         type: 'module',
         updateViaCache: 'none',
       });
       await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(r, 2500))]);
-      streamReady = !!navigator.serviceWorker.controller?.scriptURL.endsWith('/sw.js?v=3');
+      streamReady = !!navigator.serviceWorker.controller?.scriptURL.endsWith('/sw.js?v=4');
       navigator.serviceWorker.oncontrollerchange = () => {
-        streamReady = !!navigator.serviceWorker.controller?.scriptURL.endsWith('/sw.js?v=3');
+        streamReady = !!navigator.serviceWorker.controller?.scriptURL.endsWith('/sw.js?v=4');
         if (ring) render(false);
       };
     } catch {}

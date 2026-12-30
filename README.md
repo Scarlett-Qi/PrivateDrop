@@ -23,6 +23,7 @@
 | 📋 文字与截图 | 手动粘贴发送，另一端一键复制。应用不会在后台读取剪贴板。 |
 | 🖼️ 图片与视频 | 保存原图、播放支持的视频，或下载原文件。媒体和普通文件分开浏览。 |
 | 📦 大文件 | 拖放上传，查看进度和速度。中断后可重新选择原文件续传。 |
+| 🌐 [智能选路](GUIDE.md#附件智能选路) | 在家优先走局域网，外网可用 IPv6 直传加密附件。直连失败时，当前分块自动改走主站。 |
 | 📱 设备管理 | 扫码配对，修改名称和图标，移除设备或转让主设备。 |
 | 🎨 个性化 | 选择预设主题或自定义颜色，为当前设备设置 PIN 锁。 |
 
@@ -30,7 +31,7 @@
 
 ## 🚀 用 Docker 部署
 
-**Portainer** 可直接使用 [GHCR 镜像](https://github.com/Scarlett-Qi/PrivateDrop/pkgs/container/privatedrop) `ghcr.io/scarlett-qi/privatedrop:latest`，自动匹配 Linux amd64 和 arm64。新建 Stack 使用 [compose.ghcr.yaml](compose.ghcr.yaml)，已有部署请按[更新说明](GUIDE.md#portainer)保留原配置。
+**Portainer** 可直接使用 [GHCR 镜像](https://github.com/Scarlett-Qi/PrivateDrop/pkgs/container/privatedrop) `ghcr.io/scarlett-qi/privatedrop:latest`，自动匹配 Linux amd64 和 arm64。新建 Stack 使用 [compose.ghcr.yaml](compose.ghcr.yaml)，已有部署请按[更新说明](GUIDE.md#portainer)保留原配置。IPv6 直连默认关闭，启用前请阅读[专用入口配置](GUIDE.md#附件智能选路)。
 
 **从源码安装**时，在 Ubuntu 服务器上准备好 Git、Docker Engine 和支持 `--wait` 的 Docker Compose v2。
 

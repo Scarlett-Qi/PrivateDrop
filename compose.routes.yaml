@@ -1,0 +1,81 @@
+# Docker Standalone, Linux amd64 or arm64. Lucky uses the host network.
+# Keep the existing Stack name, environment, /data volume and any custom limits.
+# IPv6 HTTPS (Lucky) -> 127.0.0.1:18792, encrypted attachment chunks only.
+# Tunnel (router) -> SERVER_IP:18790. Lucky (host) -> 127.0.0.1:18791.
+# Do not expose ports 18791 and 18792 on a LAN or WAN address.
+# Set SERVER_IP, ROUTER_IP, APP_ORIGIN and DIRECT_ORIGIN in Portainer.
+# External HTTP port 18790 -> source IP filter 8788 -> loopback app 8787.
+services:
+  app:
+    image: ghcr.io/scarlett-qi/privatedrop:latest
+    pull_policy: always
+    restart: unless-stopped
+    ports:
+      - "${SERVER_IP:?set server LAN IPv4}:18790:8788"
+      - "127.0.0.1:18791:8789"
+      - "127.0.0.1:18792:8792"
+    volumes:
+      - data:/data
+    # Keep the app and its stock health check on container loopback.
+    # Reuse the bundled Node runtime, with no additional images or downloads.
+    command:
+      - node
+      - --input-type=module
+      - -e
+      - |
+        import {createServer, createConnection, isIPv4} from 'node:net';
+        const router = process.env.ROUTER_IP;
+        if (!isIPv4(router)) throw Error('Set ROUTER_IP to the router LAN IPv4 address');
+        await import('./server.mjs');
+        const relay = (allowed, destination) => createServer(client => {
+          if (client.remoteAddress !== allowed) {
+            client.destroy();
+            return;
+          }
+          const app = createConnection({host:'127.0.0.1', port:destination});
+          const close = () => { client.destroy(); app.destroy(); };
+          for (const socket of [client, app]) {
+            socket.on('error', close);
+            socket.on('close', close);
+            socket.setTimeout(150000, close);
+          }
+          client.pipe(app).pipe(client);
+        });
+        relay(router, 8787).listen(8788, '0.0.0.0');
+        // The host's loopback mapping reaches the container from the Docker
+        // bridge gateway. Fail closed for the local relay if it is unavailable.
+        const {readFileSync} = await import('node:fs');
+        try {
+          const route = readFileSync('/proc/net/route','utf8').trim().split('\n')
+            .map(line => line.trim().split(/\s+/))
+            .find(row => row[1] === '00000000' && row[2] !== '00000000');
+          const gateway = Buffer.from(route[2], 'hex').reverse().join('.');
+          if (!isIPv4(gateway)) throw Error('missing IPv4 gateway');
+          relay(gateway, 8791).listen(8789, '0.0.0.0');
+          relay(gateway, 8790).listen(8792, '0.0.0.0');
+        } catch {
+          console.error('Local Lucky relay disabled. Check Docker bridge networking.');
+        }
+    environment:
+      HOST: "127.0.0.1"
+      MAIN_ROUTE: "tunnel"
+      LAN_PORT: "8791"
+      DIRECT_PORT: "8790"
+      APP_ORIGIN: "${APP_ORIGIN:?set main HTTPS origin}"
+      DIRECT_ORIGIN: "${DIRECT_ORIGIN:?set direct HTTPS origin}"
+      ROUTER_IP: "${ROUTER_IP:?set router LAN IPv4}"
+      KEEP_DAYS: "7"
+      QUOTA_GIB: "20"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 100
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+volumes:
+  data: {}

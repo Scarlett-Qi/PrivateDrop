@@ -140,8 +140,9 @@ export async function store(key, value) {
     tx.onabort = () => reject(tx.error);
   });
 }
-export async function api(url, { token, body, method, binary = false, signal } = {}) {
+export async function api(url, { token, body, method, binary = false, signal, required } = {}) {
   const headers = { 'X-Private-Drop': '1' };
+  if (required) headers['X-Drop-Route'] = required;
   if (token) headers.Authorization = 'Bearer ' + token;
   const data = body instanceof Uint8Array;
   if (body !== undefined)
@@ -165,11 +166,107 @@ export async function api(url, { token, body, method, binary = false, signal } =
   if (binary) return new Uint8Array(await res.arrayBuffer());
   return res.json();
 }
-export async function chunkData(local, m, key, i, signal) {
-  const cipher = await api('blob/' + m.id + '/' + i, { token: local.token, binary: true, signal });
-  const plain = await open(key, cipher, partLabel(m, i));
-  if (plain.byteLength !== Math.min(CHUNK, m.size - i * CHUNK)) throw Error('文件长度错误');
-  return new Uint8Array(plain);
+// A grant lives only in this transfer, never in storage or a URL. The primary
+// origin alone receives the device credential. Retrying a PUT reuses its ciphertext.
+export async function routedChunk(io, token, id, i, signal, primary, decode, cipher) {
+  const plan = io?.plan || {};
+  if (plan.active === 'blocked')
+    throw Object.assign(Error('当前入口不符合线路限制，请切换网络或连接模式'), { status: 409 });
+  const method = cipher ? 'PUT' : 'GET';
+  const path = 'blob/' + id + '/' + i;
+  const target = plan.direct;
+  signal?.throwIfAborted();
+  if (target) {
+    try {
+      const timeout = (ms) =>
+        signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
+      const started = Date.now();
+      if (
+        !io.grant ||
+        io.grant.until <= started ||
+        io.grant.id !== id ||
+        io.grant.method !== method ||
+        io.grant.target !== target
+      ) {
+        const { grant, ttl } = await api('grant', {
+          token,
+          body: { id, method },
+          signal: timeout(6000),
+        });
+        if (!/^[A-Za-z0-9_-]{43}$/.test(grant)) throw Error('直连授权失败');
+        io.grant = { grant, until: started + ttl - 15000, id, method, target };
+      }
+      if (io.plan.direct !== target) {
+        if (io.plan.active === 'blocked')
+          throw Object.assign(Error('当前线路受限'), { status: 409 });
+        return primary(path, io.plan.required);
+      }
+      const res = await fetch(target + '/api/' + path, {
+        method,
+        body: cipher,
+        signal: timeout(45000),
+        credentials: 'omit',
+        redirect: 'error',
+        cache: 'no-store',
+        referrerPolicy: 'no-referrer',
+        headers: {
+          Authorization: 'Drop ' + io.grant.grant,
+          ...(cipher ? { 'Content-Type': 'application/octet-stream' } : {}),
+        },
+      });
+      if (!res.ok) throw Error('直连请求失败');
+      if (cipher) {
+        if ((await res.json()).ok !== true) throw Error('未确认分块');
+        return;
+      }
+      // Verify AEAD before accepting the direct response. A failed chunk can
+      // still be fetched from the primary origin without restarting the stream.
+      if (Number(res.headers.get('content-length')) > CHUNK + 28) throw Error('分块过大');
+      return await decode(new Uint8Array(await res.arrayBuffer()));
+    } catch (e) {
+      if (signal?.aborted || io.plan.active === 'blocked') throw e;
+      io.grant = null;
+      io.fallback(target);
+    }
+  }
+  signal?.throwIfAborted();
+  return primary(path, io?.plan.required);
+}
+export async function chunkData(local, m, key, i, signal, io) {
+  async function decode(cipher) {
+    const plain = await open(key, cipher, partLabel(m, i));
+    if (plain.byteLength !== Math.min(CHUNK, m.size - i * CHUNK)) throw Error('文件长度错误');
+    return new Uint8Array(plain);
+  }
+  const read = () =>
+    routedChunk(
+      io,
+      local.token,
+      m.id,
+      i,
+      signal,
+      async (path, required) => {
+        const timeout = AbortSignal.timeout(90000);
+        const combined =
+          signal && AbortSignal.any ? AbortSignal.any([signal, timeout]) : signal || timeout;
+        return decode(
+          await api(path, { token: local.token, binary: true, signal: combined, required }),
+        );
+      },
+      decode,
+    );
+  try {
+    return await read();
+  } catch (err) {
+    if (
+      signal?.aborted ||
+      !(err instanceof TypeError || err.name === 'TimeoutError' || err.status >= 500)
+    )
+      throw err;
+    // A network handover may also reset an in-flight primary connection.
+    await new Promise((resolve) => setTimeout(resolve, 850));
+    return read();
+  }
 }
 // Classification never grants permission to preview an untrusted MIME type.
 export function isVisual(file) {

@@ -22,6 +22,19 @@ const root = resolve(process.env.DATA_DIR || './data'),
 mkdirSync(blobs, { recursive: true });
 const port = Number(process.env.PORT || 8787),
   bind = process.env.HOST || '127.0.0.1';
+// The ingress is chosen by the listening socket, never by client-controlled headers.
+const mainRoute = process.env.MAIN_ROUTE || 'origin';
+if (!['origin', 'tunnel', 'lan'].includes(mainRoute)) throw Error('Invalid MAIN_ROUTE');
+const direct = process.env.DIRECT_ORIGIN || '';
+const appOrigin = process.env.APP_ORIGIN || '';
+function validOrigin(value) {
+  const u = new URL(value);
+  return u.protocol === 'https:' && u.origin === value && /^[a-z0-9.-]+$/.test(u.hostname);
+}
+if (direct && (!validOrigin(direct) || !validOrigin(appOrigin) || direct === appOrigin))
+  throw Error(
+    'APP_ORIGIN and DIRECT_ORIGIN must be distinct HTTPS domain origins without trailing slashes',
+  );
 const GiB = 2 ** 30,
   chunk = 4 * 1024 * 1024,
   day = 86400000;
@@ -144,6 +157,41 @@ function identity(req) {
   const s = req.headers.authorization?.slice(7);
   return token(s) && one('SELECT id,owner FROM devices WHERE auth=?', hash(s));
 }
+const instance = rand();
+const grants = new Map();
+const grantLifetime = 90000;
+const blobRoute = /^\/api\/blob\/([a-zA-Z0-9_-]{22})\/(\d{1,7})$/;
+function issueGrant(me, id, method) {
+  check(direct && validId(id) && ['GET', 'PUT'].includes(method));
+  check(
+    method === 'GET'
+      ? one('SELECT id FROM posts WHERE id=? AND size>0', id)
+      : one('SELECT id FROM drafts WHERE id=? AND author=?', id, me.id),
+    404,
+    '附件不可用',
+  );
+  const now = Date.now();
+  for (const [key, g] of grants) if (g.until <= now) grants.delete(key);
+  check(grants.size < 1024, 429, '直连请求过多');
+  const grant = rand();
+  grants.set(hash(grant), { device: me.id, id, method, until: now + grantLifetime, v: ver() });
+  return { grant, ttl: grantLifetime };
+}
+function grantIdentity(req, id) {
+  const auth = req.headers.authorization || '';
+  if (!auth.startsWith('Drop ') || !token(auth.slice(5))) return;
+  const g = grants.get(hash(auth.slice(5)));
+  if (g && g.until > Date.now() && g.v === ver() && g.id === id && g.method === req.method)
+    return one('SELECT id FROM devices WHERE id=?', g.device);
+}
+// One reverse proxy may front all devices. Bound anonymous traffic separately
+// from valid grants so a busy transfer cannot starve the primary API.
+let invalidCount = 0,
+  probes = 0;
+setInterval(() => {
+  invalidCount = probes = 0;
+  for (const [key, g] of grants) if (g.until <= Date.now()) grants.delete(key);
+}, 60000).unref();
 const attempts = new Map();
 function limit(req) {
   const ip = req.socket.remoteAddress;
@@ -182,7 +230,7 @@ const web = new Map(
     .map((x) => ['/' + x, { t: types[x.split('.').pop()], b: readFileSync(join(home, x)) }]),
 );
 let uploads = 0;
-async function handle(req, res) {
+async function handle(req, res, ingress) {
   const method = req.method,
     url = new URL(req.url, 'http://localhost'),
     p = url.pathname;
@@ -195,13 +243,42 @@ async function handle(req, res) {
     'Cross-Origin-Resource-Policy': 'same-origin',
     'Permissions-Policy': 'camera=(self),microphone=(),geolocation=()',
     'Content-Security-Policy':
-      "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; worker-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; worker-src 'self'; connect-src 'self'" +
+      (direct ? ' ' + direct : '') +
+      "; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   }).forEach(([k, v]) => res.setHeader(k, v));
   const ok = (obj = { ok: true }) => {
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify(obj));
   };
   const path = method + ' ' + p;
+  if (ingress === 'direct') {
+    // No page, setup, pairing, state, metadata or general device credentials here.
+    check(req.headers.origin === appOrigin, 403, '来源不匹配');
+    res.setHeader('Access-Control-Allow-Origin', appOrigin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    if (path === 'GET /probe') {
+      check(++probes <= 240, 429);
+      return ok({ instance });
+    }
+    const match = blobRoute.exec(p);
+    check(match && ['GET', 'PUT', 'OPTIONS'].includes(method), 404);
+    if (method === 'OPTIONS') {
+      check(++probes <= 2400, 429);
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, PUT');
+      res.setHeader('Access-Control-Max-Age', '300');
+      res.writeHead(204);
+      return res.end();
+    }
+    const me = grantIdentity(req, match[1]);
+    if (!me) {
+      check(++invalidCount <= 120, 429);
+      check(false, 401, '直连凭证不可用');
+    }
+    return blob(req, res, match, me, () => grantIdentity(req, match[1]), ok);
+  }
   if (path === 'GET /healthz') return ok();
   if (!p.startsWith('/api/')) {
     const asset = web.get(p === '/' ? '/index.html' : p);
@@ -264,12 +341,16 @@ async function handle(req, res) {
   const me = identity(req);
   check(me, 401, '设备尚未获准或已移除');
   const owner = () => check(me.owner, 403, '仅主设备可操作');
+  const routes = { primary: ingress, direct, instance: direct ? instance : '' };
+  if (path === 'GET /api/route') return ok(routes);
+  if (path === 'POST /api/grant') return ok(issueGrant(me, b.id, b.method));
   if (path === 'GET /api/state') {
     const transfer = activeTransfer();
-    if (url.searchParams.get('r') === revision) return ok({ same: true });
+    if (url.searchParams.get('r') === revision) return ok({ same: true, routes });
     return ok({
       v: ver(),
       r: revision,
+      routes,
       owner: !!me.owner,
       profiles: rows('SELECT id,v,n,box FROM profiles ORDER BY id'),
       profileIds: Object.fromEntries(
@@ -524,38 +605,11 @@ async function handle(req, res) {
     }
     return ok({ parts: rows('SELECT idx FROM parts WHERE id=?', b.id).map((r) => r.idx) });
   }
-  const match = /^\/api\/blob\/([a-zA-Z0-9_-]{22})\/(\d{1,7})$/.exec(p);
+  const match = blobRoute.exec(p);
   if (match) {
-    const id = match[1],
-      i = Number(match[2]),
-      f = join(blobs, id, String(i));
-    if (method === 'GET') {
-      check(one('SELECT 1 FROM posts WHERE id=?', id) && existsSync(f), 404, '文件已失效');
-      res.setHeader('Content-Type', 'application/octet-stream');
-      return res.end(readFileSync(f));
-    }
-    if (method === 'PUT') {
-      const draft = () => one('SELECT * FROM drafts WHERE id=? AND author=?', id, me.id);
-      const d = draft();
-      check(d && i < Math.ceil(d.size / chunk), 404, '上传已失效，请重新发送');
-      const len = Math.min(chunk, d.size - i * chunk) + 28;
-      check(uploads < 10, 503, '服务忙');
-      uploads++;
-      try {
-        const data = await body(req, len);
-        check(data.length === len);
-        check(draft() && identity(req)?.id === me.id, 409, '设备列表变化，请重新发送');
-        if (!one('SELECT 1 FROM parts WHERE id=? AND idx=?', id, i)) {
-          writeFileSync(f + '.tmp', data);
-          renameSync(f + '.tmp', f);
-          run('INSERT INTO parts VALUES(?,?)', id, i);
-          run('UPDATE drafts SET time=? WHERE id=?', Date.now(), id);
-        }
-      } finally {
-        uploads--;
-      }
-      return ok();
-    }
+    const required = req.headers['x-drop-route'];
+    check(!required || required === ingress, 409, '当前网络不符合指定线路');
+    return blob(req, res, match, me, () => identity(req), ok);
   }
   if (path === 'POST /api/send') {
     current();
@@ -616,26 +670,74 @@ async function handle(req, res) {
   }
   check(false, 404, '未知接口');
 }
-const server = createServer({ maxHeaderSize: 16384, requestTimeout: 120000 }, (req, res) => {
-  handle(req, res).catch((e) => {
-    if (!e.status) console.error('Internal error', e.code || e.name);
-    if (res.headersSent) return res.destroy();
-    res.writeHead(e.status || 500, {
-      'Content-Type': 'application/json',
-      'Cache-Control': 'no-store',
+
+async function blob(req, res, match, me, authorize, ok) {
+  const method = req.method;
+  const id = match[1],
+    i = Number(match[2]),
+    f = join(blobs, id, String(i));
+  if (method === 'GET') {
+    check(one('SELECT 1 FROM posts WHERE id=?', id) && existsSync(f), 404, '文件已失效');
+    res.setHeader('Content-Type', 'application/octet-stream');
+    return res.end(readFileSync(f));
+  }
+  if (method === 'PUT') {
+    const draft = () => one('SELECT * FROM drafts WHERE id=? AND author=?', id, me.id);
+    const d = draft();
+    check(d && i < Math.ceil(d.size / chunk), 404, '上传已失效，请重新发送');
+    const len = Math.min(chunk, d.size - i * chunk) + 28;
+    check(uploads < 10, 503, '服务忙');
+    uploads++;
+    try {
+      const data = await body(req, len);
+      check(data.length === len);
+      check(draft()?.v === d.v && authorize()?.id === me.id, 409, '设备列表变化，请重新发送');
+      if (!one('SELECT 1 FROM parts WHERE id=? AND idx=?', id, i)) {
+        writeFileSync(f + '.tmp', data);
+        renameSync(f + '.tmp', f);
+        run('INSERT INTO parts VALUES(?,?)', id, i);
+        run('UPDATE drafts SET time=? WHERE id=?', Date.now(), id);
+      }
+    } finally {
+      uploads--;
+    }
+    return ok();
+  }
+
+  check(false, 405);
+}
+function listen(ingress, host, number) {
+  const server = createServer({ maxHeaderSize: 16384, requestTimeout: 120000 }, (req, res) => {
+    handle(req, res, ingress).catch((e) => {
+      if (!e.status) console.error('Internal error', e.code || e.name);
+      if (res.headersSent) return res.destroy();
+      res.writeHead(e.status || 500, {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-store',
+      });
+      res.end(JSON.stringify({ error: e.status ? e.message : '服务异常，请检查磁盘和日志' }));
     });
-    res.end(JSON.stringify({ error: e.status ? e.message : '服务异常，请检查磁盘和日志' }));
   });
-});
-server.listen(port, bind, () =>
-  console.log('PrivateDrop  http://' + bind + ':' + server.address().port),
-);
+  server.listen(number, host, () =>
+    console.log('PrivateDrop  http://' + host + ':' + server.address().port, ingress),
+  );
+  return server;
+}
+const servers = [listen(mainRoute, bind, port)];
+if (process.env.LAN_PORT) servers.push(listen('lan', '127.0.0.1', Number(process.env.LAN_PORT)));
+if (direct)
+  servers.push(
+    listen(
+      'direct',
+      process.env.DIRECT_HOST || '127.0.0.1',
+      Number(process.env.DIRECT_PORT || 8790),
+    ),
+  );
 
 for (const sig of ['SIGINT', 'SIGTERM'])
-  process.once(sig, () => {
-    server.close(() => {
-      db.close();
-      process.exit(0);
-    });
+  process.once(sig, async () => {
     setTimeout(() => process.exit(1), 8000).unref();
+    await Promise.all(servers.map((server) => new Promise((done) => server.close(done))));
+    db.close();
+    process.exit(0);
   });
