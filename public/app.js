@@ -30,6 +30,7 @@ import { paint } from './qr.js';
 import { bindScanner, scanControls } from './scan.js';
 import { deviceIcons, resolveIcon, profileId, readProfiles, writeProfile } from './profiles.js';
 import { icon } from './icons.js';
+import { enter, pop, sent, newMessages, swapPanel } from './motion.js';
 
 const $ = (id) => document.getElementById(id),
   gate = $('onboard'),
@@ -58,6 +59,7 @@ const say = (s) => {
   (dialog.open ? dialog : document.body).append(n);
   n.hidden = false;
   n.textContent = s;
+  enter(n);
   clearTimeout(say.t);
   say.t = setTimeout(() => (n.hidden = true), 3600);
 };
@@ -95,6 +97,7 @@ function show(html) {
   $('shell').hidden = true;
   $('gate').hidden = false;
   gate.innerHTML = html;
+  enter(gate);
 }
 const head = (title, desc) =>
   '<div class="security">' +
@@ -246,9 +249,14 @@ function waitApproval(pending) {
 }
 function modal(html) {
   clearInterval(inviteTimer);
+  const previous = dialog.open
+    ? { height: dialog.offsetHeight + 'px', width: dialog.offsetWidth + 'px' }
+    : null;
   panel.innerHTML = html;
   dialog.scrollTop = 0;
+  dialog.inert = false;
   if (!dialog.open) dialog.showModal();
+  else swapPanel(dialog, panel, previous);
 }
 let ticketActive = false;
 function close() {
@@ -256,7 +264,17 @@ function close() {
 }
 dialog.onclose = () => {
   clearInterval(inviteTimer);
-  panel.replaceChildren();
+  if (dialog.open) return;
+  dialog.inert = true;
+  panel.querySelector('video')?.pause();
+  // Native close immediately restores focus and stops the scanner. Keep the
+  // inactive content only until the browser drops the dialog from the top layer.
+  const exit = dialog.getAnimations().find((a) => a.transitionProperty === 'display');
+  const clear = () => {
+    if (!dialog.open) panel.replaceChildren();
+  };
+  if (exit) exit.finished.then(clear, clear);
+  else clear();
   document.body.append($('notice'));
   if (ticketActive) {
     ticketActive = false;
@@ -640,7 +658,10 @@ function editDevice(id) {
     $('previewName').textContent = name || '未命名设备';
     $('previewIcon').innerHTML = icon(resolveIcon(name, choice()));
   }
-  editor.oninput = preview;
+  editor.oninput = (e) => {
+    preview();
+    if (e.target.name === 'deviceIcon') pop($('previewIcon'));
+  };
   preview();
   click('cancelEdit', back);
   form(async () => {
@@ -911,6 +932,7 @@ function armLock() {
 }
 function rail(open) {
   $('shell').classList.toggle('expanded', open);
+  $('menu').setAttribute('aria-expanded', String(open));
 }
 click('menu', () => rail(true));
 click('veil', () => rail(false));
@@ -918,24 +940,28 @@ click('closeRail', () => rail(false));
 click('invite', addDevice);
 click('settings', settings);
 click('info', settings);
+const tabs = $('tabs');
+tabs.innerHTML = uiNames
+  .map((name, i) => '<button>' + icon(['chat', 'star', 'image', 'file'][i]) + name + '</button>')
+  .join('');
+[...tabs.children].forEach((b, j) => (b.onclick = () => switchTab(j)));
 function switchTab(i) {
+  const changed = i !== tab;
   tab = i;
   $('title').textContent = uiNames[i];
   $('search').querySelector('input').value = '';
   rail(false);
-  $('tabs').innerHTML = uiNames
-    .map(
-      (name, j) =>
-        '<button class="' +
-        (j === i ? 'active' : '') +
-        '">' +
-        icon(['chat', 'star', 'image', 'file'][j]) +
-        name +
-        '</button>',
-    )
-    .join('');
-  [...$('tabs').children].forEach((b, j) => (b.onclick = () => switchTab(j)));
+  tabs.style.setProperty('--tab', i);
+  [...tabs.children].forEach((b, j) => {
+    b.classList.toggle('active', j === i);
+    b.setAttribute('aria-current', String(j === i));
+  });
   render(true);
+  if (changed) {
+    enter($('title'), 4);
+    enter($('feed'), 7);
+    pop(tabs.children[i].querySelector('svg'));
+  }
   if (i === 1 && hasMore) safe(() => sync(true))();
 }
 function copy(s) {
@@ -1018,6 +1044,13 @@ async function sync(force = false) {
     all = fresh;
     lastRev = s.r;
     if (diff || force || newProfiles) render(descend && (force || s.latest !== previous));
+    if (descend && previous != null && s.latest > previous) {
+      const ids = fresh
+        .slice(0, 3)
+        .filter((m) => m.seq > previous)
+        .map((m) => m.id);
+      newMessages($('feed'), ids);
+    }
     if (!descend && s.latest > previous) say('有新消息，向下滚动查看');
   } catch (e) {
     if (e.status === 401) {
@@ -1434,7 +1467,9 @@ $('feed').onclick = safe(async (e) => {
       return copy(m.data.text);
     case 'star':
       await post('star/' + m.id, { star: !m.star });
-      return sync();
+      await sync();
+      pop($('feed').querySelector('[data-id="' + m.id + '"] [data-action="star"] svg'));
+      return;
     case 'delete':
       return ask(
         '从所有设备删除？',
@@ -1678,6 +1713,7 @@ async function send() {
     text = input.value;
   if (!ring) return;
   if (new TextEncoder().encode(text).length > 48000) throw Error('文字太长，请分段发送');
+  if (text.trim() || jobs.some((j) => j.stage === 'ready')) sent($('send').querySelector('svg'));
   jobs
     .filter((j) => j.stage === 'ready')
     .forEach((j) => {

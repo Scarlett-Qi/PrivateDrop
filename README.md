@@ -1,4 +1,4 @@
-# PrivateDrop 0.4.1 · 私人传输助手
+# PrivateDrop 0.4.2 · 私人传输助手
 
 一个人、一个对话框。把文字、原图、视频或其他文件发进来，所有已配对的设备都能查看。离线设备在重新打开应用后补收保留期内的消息。当前版本是自托管的可安装网页应用（PWA），适用于新版 Android Chrome、Windows Chrome/Edge、Linux Chrome/Chromium。没有 APK、EXE 或后台剪贴板监听服务。
 
@@ -21,7 +21,7 @@ curl -fsS http://127.0.0.1:18790/healthz
 如果手头已有包含镜像的离线部署包，可以改用以下命令。
 
 ```bash
-unzip PrivateDrop-0.4.1.zip
+unzip PrivateDrop-0.4.2.zip
 cd PrivateDrop
 sh install.sh
 docker compose ps
@@ -34,11 +34,11 @@ curl -fsS http://127.0.0.1:18790/healthz
 
 ### Portainer 可选路径
 
-只选一种管理方式，避免为同一服务重复建立 Stack。使用 Portainer 管理时，先在目标主机执行 `docker load -i privatedrop-amd64.tar.gz`，或在 Images 中导入镜像。确认本地镜像名称为 `privatedrop:0.4.1`。在 Stacks → Add stack 中把名称设为 `privatedrop`，粘贴本包的 compose.yaml，保留本地镜像策略并部署。随后进入该容器 Console，选择 /bin/sh，执行 `cat /data/setup-code`。本例适用于 Docker Standalone，未针对 Swarm 配置。
+只选一种管理方式，避免为同一服务重复建立 Stack。使用 Portainer 管理时，先在目标主机执行 `docker load -i privatedrop-amd64.tar.gz`，或在 Images 中导入镜像。确认本地镜像名称为 `privatedrop:0.4.2`。在 Stacks → Add stack 中把名称设为 `privatedrop`，粘贴本包的 compose.yaml，保留本地镜像策略并部署。随后进入该容器 Console，选择 /bin/sh，执行 `cat /data/setup-code`。本例适用于 Docker Standalone，未针对 Swarm 配置。
 
 ### 已使用软路由 Tunnel 的 ARM64 服务器升级
 
-如果使用独立提供的 ARM64 Portainer 镜像和软路由 Stack，在 Images → Import 上传 `privatedrop-0.4.1-arm64.tar.gz`。打开原有 Stack 的 Editor，将 app 服务的镜像改为 `privatedrop:0.4.1-arm64`，保留 `platform: linux/arm64`、`pull_policy: never`、原来的设备地址、端口、启动命令及数据卷。点 Update the stack，关闭重新拉取镜像。如果使用 Lucky 与 Tunnel 双入口，请保留原来的 18790 和 18791 两条映射及完整启动命令，只改镜像标签。容器健康后刷新各端页面。不要把这个 Stack 替换成默认的仅本机配置。
+如果使用独立提供的 ARM64 Portainer 镜像和软路由 Stack，在 Images → Import 上传 `privatedrop-0.4.2-arm64.tar.gz`。打开原有 Stack 的 Editor，将 app 服务的镜像改为 `privatedrop:0.4.2-arm64`，保留 `platform: linux/arm64`、`pull_policy: never`、原来的设备地址、端口、启动命令及数据卷。点 Update the stack，关闭重新拉取镜像。如果使用 Lucky 与 Tunnel 双入口，请保留原来的 18790 和 18791 两条映射及完整启动命令，只改镜像标签。容器健康后刷新各端页面。不要把这个 Stack 替换成默认的仅本机配置。
 
 ## 2　让手机能安全访问
 
@@ -99,7 +99,11 @@ docker compose -f compose.yaml -f tunnel.example.yaml up -d
 
 「我的传输」显示全部消息。「图片与视频」显示照片、视频等媒体。「文件」显示文档、压缩包、音频等其他附件。分类由浏览器解密后判断，旧消息也会按新规则显示，不会额外保存一份附件。分类和预览能力相互独立，部分格式需要下载后查看。
 
-**切换主题**　打开「空间设置」就能选松石绿、海洋蓝、鸢尾紫、玫瑰粉、琥珀橙或石墨灰。手机端先点左上角菜单。显示模式可选浅色、深色或跟随系统。点选即生效，每个浏览器独立保存，同一浏览器的同源标签页会同步切换。主题设置不上传。
+**自定义主题颜色**　打开「空间设置 → 主题颜色」。手机端先点左上角菜单。保留六种预设色，也可以点「取色」打开系统取色器，或直接输入六位十六进制色号（如 `#306ADB`，可省略井号）。有效颜色立即预览并保存。切回预设后，点「自定义」可恢复上次选的颜色。浅色、深色和跟随系统都支持自定义颜色。为保持文字可读，按显示模式调整强调色的明暗，原始色号不变。颜色和模式只保存在当前浏览器，并同步到同一站点的其他标签页。
+
+**动效**　点击按钮、展开菜单、切换分类、打开或关闭弹窗、发送和收藏消息时提供过渡反馈。开启系统的「减少动态效果」后，支持这一偏好的浏览器会自动关闭这些动画。
+
+[查看手机自定义主题](preview/custom-color.png)
 
 - **本机应用锁**　在「空间设置」中为当前浏览器设置 6 至 12 位数字 PIN，默认关闭。设置后立即锁定。点顶部锁形按钮可同时锁定同一浏览器的当前站点标签页。重新进入或单个页面闲置 5 分钟后也需解锁。锁定会清空未发送的草稿、打断传输，长视频播放或上传时请留意。忘记 PIN 时可清除本机配对，主设备需用当前有效的恢复码，其他设备需重新配对。请先保存恢复码。使用较长的随机 PIN，切勿与手机解锁码共用。
 - **添加到桌面**　在「空间设置」中点「安装」。若浏览器没有提供安装弹窗，点「安装方法」查看手机与电脑的操作步骤。安装后仍需联网访问服务。
@@ -113,7 +117,7 @@ docker compose -f compose.yaml -f tunnel.example.yaml up -d
 
 ## 5　容量、升级与备份
 
-从 0.1.0、0.2.0、0.3.x 或 0.4.0 升级时，请先备份数据卷和原有配置。保持原 Compose 项目名、数据卷名、端口、环境变量和域名。用新版安装包中的镜像或本地构建的镜像替换旧版，将原有 Compose 的镜像标签改为 `privatedrop:0.4.1`，更新原 Stack 或执行 `docker compose up -d`。启动后刷新各端所有标签页，仍使用原网址和浏览器时无需重新配对。启用应用锁前请关闭旧版本页面。完成主设备转让后，请使用 0.4.0 或更新版本。旧版无法读取转让时生成的主设备密钥包。回滚数据卷也会恢复备份时的旧设备权限和恢复码，请谨慎处理。
+从 0.1.0、0.2.0、0.3.x、0.4.0 或 0.4.1 升级时，请先备份数据卷和原有配置。保持原 Compose 项目名、数据卷名、端口、环境变量和域名。用新版安装包中的镜像或本地构建的镜像替换旧版，将原有 Compose 的镜像标签改为 `privatedrop:0.4.2`，更新原 Stack 或执行 `docker compose up -d`。启动后刷新各端所有标签页，仍使用原网址和浏览器时无需重新配对。启用应用锁前请关闭旧版本页面。完成主设备转让后，请使用 0.4.0 或更新版本。旧版无法读取转让时生成的主设备密钥包。回滚数据卷也会恢复备份时的旧设备权限和恢复码，请谨慎处理。
 
 编辑 compose.yaml 的 KEEP_DAYS（默认 7）和 QUOTA_GIB（默认 20），随后执行 `docker compose up -d`。配额统计已上传的文件长度、待传文件预留量和消息密文，未计入 SQLite、分块封装、日志和备份开销，请预留磁盘空间。数据在命名卷 data 中，保持 Compose 项目名不变。镜像只读，容器不需要宿主机目录或 Docker socket 权限。
 
