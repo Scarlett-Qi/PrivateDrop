@@ -217,6 +217,6 @@ tar -tzf privatedrop-backup.tar.gz
 
 ## 发布镜像
 
-维护者将 `package.json` 和部署配置更新到一致的版本并合入 `main` 后，推送对应的稳定版 Git 标签（格式为 `v主版本.次版本.修订号`）。[发布流程](.github/workflows/image.yml)会检查版本、运行测试并启动两种架构的容器。检查通过后发布版本标签，只有最高的稳定版本还会更新 `latest`。普通提交不会触发发布。
+维护者将 `package.json` 和部署配置更新到一致的版本并合入 `main` 后，推送对应的稳定版 Git 标签（格式为 `v主版本.次版本.修订号`）。[发布流程](.github/workflows/image.yml)会检查版本、运行测试并启动两种架构的容器。检查通过后发布版本标签，只有最高的稳定版本还会更新 `latest`。普通提交不会触发发布。若要补发，在 **Actions → Publish Docker image → Run workflow** 选择 `main`，输入已存在的版本标签（如 `v0.4.2`）。构建使用标签对应的源码。
 
 首次发布到新账号时，请在 GitHub Packages 中单独确认镜像包的可见性，再测试匿名拉取。
