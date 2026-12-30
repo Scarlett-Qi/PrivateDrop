@@ -95,7 +95,12 @@ export async function rotate(local, members, oldKeys = {}) {
 }
 export async function readRing(local, state) {
   if (state.v < local.v) throw Error('密钥版本回退，已停止同步');
-  const data = await unpack(local.key, state.box, 'ring/' + local.id + '/' + state.v);
+  const key = state.wrap
+    ? await aes(await unpack(local.key, state.wrap, 'owner-wrap/' + local.id + '/' + state.v))
+    : local.key;
+  const data = await unpack(key, state.box, 'ring/' + local.id + '/' + state.v);
+  if (typeof state.owner === 'boolean' && state.owner !== !!data.members)
+    throw Error('设备权限与密钥包不符');
   if (!data.keys[state.v] || !data.names[local.id]) throw Error('密钥包无效');
   return data;
 }
@@ -164,6 +169,16 @@ export async function chunkData(local, m, key, i, signal) {
   if (plain.byteLength !== Math.min(CHUNK, m.size - i * CHUNK)) throw Error('文件长度错误');
   return new Uint8Array(plain);
 }
+// Classification never grants permission to preview an untrusted MIME type.
+export function isVisual(file) {
+  return (
+    file.visual === true ||
+    /^(image|video)\//i.test(file.type) ||
+    /\.(?:jpeg|jpg|png|gif|bmp|webp|heic|heif|avif|tiff?|svg|jxl|dng|raw|mp4|mov|webm|avi|mkv|m4v|mpg|mpeg|m2ts|3gp|wmv|flv|ogv|vob)$/i.test(
+      file.name,
+    )
+  );
+}
 export function previewType(type) {
   return /^(image\/(jpeg|webp|png|gif|avif|bmp)|video\/(webm|mp4|ogg|quicktime))$/.test(type)
     ? type
@@ -172,7 +187,7 @@ export function previewType(type) {
 
 // All updates to an existing identity must preserve the current PIN policy, even
 // when another tab is finishing a device-list sync at the same time.
-export async function updateDevice(local, replacement) {
+export async function updateDevice(local, replacement, change) {
   const d = await conn();
   return new Promise((resolve, reject) => {
     const tx = d.transaction('local', 'readwrite');
@@ -180,16 +195,33 @@ export async function updateDevice(local, replacement) {
     const get = os.get('me');
     get.onsuccess = () => {
       const current = get.result;
+      if (!current || current.id !== local.id || current.guard?.box !== local.guard?.box) {
+        tx.abort();
+        return;
+      }
+      // A staged replacement must survive a lost response or browser restart.
+      // Never overwrite another tab's pending identity for the same operation.
+      if (change?.stage) {
+        if (current.pending?.tx === change.stage.tx) {
+          tx.abort();
+          return;
+        }
+        current.pending = change.stage;
+      }
+      if (change?.discard && current.pending?.tx === change.discard) delete current.pending;
+      if (replacement && current.pending && change?.adopt !== current.pending.tx) {
+        tx.abort();
+        return;
+      }
       if (
-        !current ||
-        current.id !== local.id ||
-        (replacement && current.guard?.box !== local.guard?.box)
+        change?.adopt &&
+        (current.pending?.next.id !== replacement.id || current.pending.tx !== change.adopt)
       ) {
         tx.abort();
         return;
       }
       const next = replacement || current;
-      next.v = Math.max(current.v, local.v);
+      next.v = Math.max(current.v, local.v, next.v);
       os.put(next, 'me');
     };
     tx.oncomplete = () => resolve();

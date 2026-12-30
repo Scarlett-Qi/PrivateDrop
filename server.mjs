@@ -40,6 +40,9 @@ CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY, auth TEXT UNIQUE, owner 
 CREATE TABLE IF NOT EXISTS retention(singleton INTEGER PRIMARY KEY CHECK(singleton=1),days INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(v INTEGER);
 INSERT INTO settings SELECT 0 WHERE NOT EXISTS(SELECT 1 FROM settings);
+CREATE TABLE IF NOT EXISTS handoff(singleton INTEGER PRIMARY KEY CHECK(singleton=1),tx TEXT UNIQUE,
+ source TEXT,target TEXT,v INTEGER,expires INTEGER,nextId TEXT,nextAuth TEXT,wrap TEXT,reply TEXT);
+CREATE TABLE IF NOT EXISTS ownerwrap(id TEXT PRIMARY KEY,wrap TEXT);
 CREATE TABLE IF NOT EXISTS invite(ticket TEXT PRIMARY KEY,expires INTEGER,box TEXT);
 CREATE TABLE IF NOT EXISTS posts(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE,author TEXT,v INTEGER,
  box TEXT, size INTEGER, time INTEGER,star INTEGER DEFAULT 0);
@@ -75,7 +78,12 @@ function delFiles(id) {
   run('DELETE FROM parts WHERE id=?', id);
   rmSync(join(blobs, id), { recursive: true, force: true });
 }
+function activeTransfer() {
+  if (run('DELETE FROM handoff WHERE expires<=?', Date.now()).changes) changed();
+  return one('SELECT * FROM handoff');
+}
 function clean(t = Date.now()) {
+  activeTransfer();
   run('DELETE FROM invite WHERE expires<=?', t);
   const expired = rows(
     'SELECT id FROM posts WHERE star=0 AND time<? UNION SELECT id FROM drafts WHERE time<?',
@@ -186,7 +194,7 @@ async function handle(req, res) {
   if (path === 'GET /api/info') return ok({ ready: !!ver() });
   let b = {};
   if (method === 'POST') {
-    const adminPath = p === '/api/rotate';
+    const adminPath = p === '/api/rotate' || p === '/api/transfer/finish';
     if (adminPath) check(identity(req)?.owner, 403, '需要主设备');
     else if (p !== '/api/setup' && p !== '/api/join') check(identity(req), 401, '设备未授权');
     const data = await body(req, adminPath ? 4200000 : p === '/api/join' ? 8192 : 300000);
@@ -232,11 +240,27 @@ async function handle(req, res) {
   check(me, 401, '设备尚未获准或已移除');
   const owner = () => check(me.owner, 403, '仅主设备可操作');
   if (path === 'GET /api/state') {
+    const transfer = activeTransfer();
     if (url.searchParams.get('r') === revision) return ok({ same: true });
     return ok({
       v: ver(),
       r: revision,
       owner: !!me.owner,
+      ownerId: one('SELECT id FROM devices WHERE owner=1').id,
+      wrap: one('SELECT wrap FROM ownerwrap WHERE id=?', me.id)?.wrap,
+      transfer:
+        transfer && [transfer.source, transfer.target].includes(me.id)
+          ? {
+              tx: transfer.tx,
+              source: transfer.source,
+              target: transfer.target,
+              expires: transfer.expires,
+              v: transfer.v,
+              nextId: transfer.nextId,
+              nextAuth: transfer.nextAuth,
+              ...(me.owner && transfer.reply ? { reply: transfer.reply, wrap: transfer.wrap } : {}),
+            }
+          : null,
       box: one('SELECT box FROM devices WHERE id=?', me.id).box,
       usage: usage(),
       quota,
@@ -263,6 +287,97 @@ async function handle(req, res) {
     changed();
     clean(now);
     return ok({ count });
+  }
+
+  if (path === 'POST /api/transfer/start') {
+    owner();
+    check(b.v === ver(), 409, '设备列表已更新，请刷新');
+    check(validId(b.target) && one('SELECT id FROM devices WHERE id=? AND owner=0', b.target));
+    check(!activeTransfer(), 409, '已有转让请求，请先处理或取消');
+    check(
+      !one('SELECT 1 FROM drafts LIMIT 1'),
+      409,
+      '请先完成或取消未完成的上传。未续传的分块会在 24 小时后清理。',
+    );
+    check(
+      !one('SELECT 1 FROM invite WHERE expires>?', Date.now()),
+      409,
+      '请先关闭配对窗口或等待配对码过期',
+    );
+    const tx = rand();
+    run(
+      'INSERT INTO handoff(singleton,tx,source,target,v,expires) VALUES(1,?,?,?,?,?)',
+      tx,
+      me.id,
+      b.target,
+      ver(),
+      Date.now() + 300000,
+    );
+    changed();
+    return ok({ tx });
+  }
+  if (
+    method === 'POST' &&
+    ['/api/transfer/accept', '/api/transfer/cancel', '/api/transfer/finish'].includes(p)
+  ) {
+    const h = activeTransfer();
+    check(h && h.tx === b.tx && h.v === ver(), 410, '转让已取消或过期，请重新发起');
+    check(me.id === h.source || me.id === h.target, 403, '仅转让双方可以操作');
+    if (p === '/api/transfer/cancel') {
+      run('DELETE FROM handoff');
+      changed();
+      return ok();
+    }
+    const fresh = (id, auth) =>
+      validId(id) && token(auth) && !one('SELECT 1 FROM devices WHERE id=? OR auth=?', id, auth);
+    if (p === '/api/transfer/accept') {
+      check(me.id === h.target, 403, '请在接收设备上操作');
+      check(!h.reply, 409, '已接受该请求');
+      check(fresh(b.nextId, b.nextAuth) && envelope(b.wrap, 512) && envelope(b.reply, 4096));
+      run(
+        'UPDATE handoff SET nextId=?, nextAuth=?, wrap=?, reply=?',
+        b.nextId,
+        b.nextAuth,
+        b.wrap,
+        b.reply,
+      );
+      changed();
+      return ok();
+    }
+    owner();
+    check(me.id === h.source && h.reply && b.v === h.v + 1, 409, '请先在新设备上确认');
+    const list = b.devices;
+    const others = rows('SELECT id,auth FROM devices WHERE id NOT IN (?,?)', h.source, h.target);
+    check(
+      Array.isArray(list) &&
+        list.length === others.length + 2 &&
+        list.every(device) &&
+        new Set(list.map((d) => d.id)).size === list.length &&
+        new Set(list.map((d) => d.auth)).size === list.length,
+    );
+    check(
+      list.some((d) => d.id === h.nextId && d.auth === h.nextAuth) &&
+        others.every((o) => list.some((d) => d.id === o.id && d.auth === o.auth)) &&
+        list.some((d) => d.id === b.demoted && d.id !== h.nextId && fresh(d.id, d.auth)),
+      400,
+      '转让的设备列表不匹配',
+    );
+    check(!one('SELECT 1 FROM drafts LIMIT 1'), 409, '请先完成上传');
+    transaction(() => {
+      run('DELETE FROM devices');
+      run('DELETE FROM ownerwrap');
+      for (const d of list)
+        run('INSERT INTO devices VALUES(?,?,?,?)', d.id, d.auth, +(d.id === h.nextId), d.box);
+      run('INSERT INTO ownerwrap VALUES(?,?)', h.nextId, h.wrap);
+      run('UPDATE settings SET v=?', b.v);
+      run('DELETE FROM invite');
+      run('DELETE FROM handoff');
+    });
+    changed();
+    return ok();
+  }
+  if (['POST /api/start', 'POST /api/rotate', 'POST /api/invite'].includes(path)) {
+    check(!activeTransfer(), 409, '主设备转让中，请在完成或取消后再试');
   }
   if (path === 'POST /api/invite') {
     owner();
@@ -309,6 +424,7 @@ async function handle(req, res) {
     const stale = rows('SELECT id FROM drafts');
     transaction(() => {
       run('DELETE FROM devices');
+      run('DELETE FROM ownerwrap');
       run('DELETE FROM invite');
       for (const d of list)
         run('INSERT INTO devices VALUES(?,?,?,?)', d.id, d.auth, +(d.id === me.id), d.box);

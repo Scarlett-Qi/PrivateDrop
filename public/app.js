@@ -14,6 +14,7 @@ import {
   readMessage,
   formatSize,
   previewType,
+  isVisual,
   aes,
   seal,
   partLabel,
@@ -22,7 +23,8 @@ import {
   b64,
   digest,
 } from './core.js';
-import { protect, unlock } from './lock.js';
+import { acceptTransfer, finishTransfer } from './transfer.js';
+import { stageCredential, openCredential, protect, unlock } from './lock.js';
 import { mountInstall } from './install.js';
 import { paint } from './qr.js';
 import { bindScanner, scanControls } from './scan.js';
@@ -358,7 +360,194 @@ async function addDevice() {
     }
   }, 1200);
 }
-function devices(actions = false) {
+function checkIdle() {
+  if (jobs.length || $('message').value.trim())
+    throw Error('请先发送或清空草稿和附件，转让成功后会重新打开页面。');
+}
+function beginTransfer(id) {
+  const name = ring.names[id];
+  ask(
+    '将「' + name + '」设为主设备？',
+    '请在 5 分钟内用两台设备完成确认。转让期间暂停新增上传和配对。完成后本机会变为普通设备，旧恢复码失效，历史内容保留。',
+    '发起转让',
+    async () => {
+      checkIdle();
+      await post('transfer/start', { target: id, v: state.v });
+      await sync(true);
+    },
+  );
+}
+// Reopening a pending request in this page must show the same recovery code.
+let recoveryDraft;
+function handleTransferStatus(prev, h) {
+  if (!h || h.nextId || recoveryDraft?.tx !== h.tx) recoveryDraft = undefined;
+  const bar = $('transferBar');
+  bar.hidden = !h;
+  if (
+    prev &&
+    (prev.tx !== h?.tx ||
+      (prev.nextId !== h?.nextId && $('transferPane')?.dataset.step === 'pending')) &&
+    $('transferPane')
+  ) {
+    if (dialog.open) close();
+  }
+  if (!h) {
+    if (prev) say('转让已取消或过期，原有权限不变');
+    return;
+  }
+  const owner = h.source === me.id;
+  const label = owner
+    ? h.nextId
+      ? '新设备已接受，请输入确认码'
+      : '等待新设备接受转让'
+    : h.nextId
+      ? '已接受转让，查看确认码'
+      : '收到主设备转让请求';
+  bar.innerHTML =
+    icon('devices') +
+    '<span>' +
+    label +
+    '</span><strong>' +
+    (owner && h.nextId ? '去确认' : '查看') +
+    ' ›</strong>';
+  bar.onclick = safe(transferDetails);
+}
+async function transferDetails() {
+  const h = state.transfer;
+  if (!h) return;
+  const owner = me.id === h.source;
+  const name = esc(ring.names[owner ? h.target : h.source]);
+  let body = '',
+    run;
+  if (!h.nextId && !owner) {
+    if (recoveryDraft?.tx !== h.tx) recoveryDraft = { tx: h.tx, seed: random() };
+    const seed = recoveryDraft.seed;
+    body =
+      '<h2>接任主设备</h2><p>「' +
+      name +
+      '」请求把管理权交给本机。请离线保存本页的新恢复码。接受前刷新页面会生成不同的码，只有接受时显示的那份会在转让完成后生效。</p>' +
+      '<div class="secret" id="newRecovery">' +
+      seed +
+      '</div><button id="copyNew" class="soft">' +
+      icon('copy') +
+      '复制新恢复码</button>' +
+      '<label class="check"><input type="checkbox" id="savedNew">我已安全保存新的主设备恢复码</label><button id="acceptTransfer" class="primary" disabled>接受并显示确认码</button>';
+    run = () => {
+      click('copyNew', () => copy(seed));
+      $('savedNew').onchange = () => {
+        $('acceptTransfer').disabled = !$('savedNew').checked;
+      };
+      click('acceptTransfer', async () => {
+        checkIdle();
+        const button = $('acceptTransfer');
+        button.disabled = true;
+        try {
+          const result = await acceptTransfer(me, h, seed);
+          if (!button.isConnected || !dialog.open) return;
+          await stageHandoff(h, result);
+          await post('transfer/accept', result.body);
+          if (button.isConnected) showProof(result.proof, h);
+          await sync(true);
+        } finally {
+          button.disabled = false;
+        }
+      });
+    };
+  } else if (!owner) {
+    const saved = await store('me');
+    if (saved?.pending?.tx === h.tx && saved.pending.next.id === h.nextId) {
+      const proof = await unpack(me.key, saved.pending.proof, 'approval/' + h.tx);
+      if (state.transfer?.tx === h.tx) showProof(proof, h);
+      return;
+    }
+    body = '<h2>请求已接受</h2><p>请回到接受请求的设备查看确认码。</p>';
+  } else if (h.nextId) {
+    body =
+      '<h2>确认转让给「' +
+      name +
+      '」</h2><p>输入接收设备显示的 6 位数字。确认后旧恢复码立即失效，本机变为普通设备。其他设备不需要重新配对。</p>' +
+      '<form class="form" id="form"><label>接收设备确认码<input id="handoffDigits" required inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" placeholder="6 位数字"></label><button class="primary" type="submit">确认转让</button></form>';
+    run = () =>
+      form(async () => {
+        checkIdle();
+        const field = $('handoffDigits');
+        const result = await finishTransfer(me, ring, h, field.value);
+        if (!field.isConnected || !dialog.open) return;
+        await stageHandoff(h, result);
+        await post('transfer/finish', result.body);
+        await sync(true);
+      });
+  } else {
+    body =
+      '<h2>等待「' +
+      name +
+      '」接受</h2><p>请在接收设备打开 PrivateDrop，点击顶部的转让提示，保存新恢复码并接受。然后回到本机输入确认码。</p>';
+  }
+  transferModal(h, body);
+  run?.();
+}
+function transferModal(h, body) {
+  modal(
+    '<div id="transferPane" data-step="' +
+      (h.nextId ? 'accepted' : 'pending') +
+      '">' +
+      body +
+      '<p class="transfer-note">请在 ' +
+      esc(new Date(h.expires).toLocaleTimeString('zh-CN')) +
+      ' 前完成。关闭此窗口可从顶部提示继续。</p>' +
+      '<button id="cancelTransfer" class="link danger">取消转让</button></div>',
+  );
+  click('cancelTransfer', async () => {
+    await post('transfer/cancel', { tx: h.tx });
+    close();
+    await sync(true);
+  });
+}
+function showProof(proof, h) {
+  transferModal(
+    { ...h, nextId: true },
+    '<h2>等待原主设备确认</h2><p>在原主设备的转让窗口输入下方数字。请勿把数字发给他人。</p><div id="handoffProof" class="digits">' +
+      esc(proof) +
+      '</div>',
+  );
+}
+async function stageHandoff(h, { local, proof }) {
+  const next = await stageCredential(me, local);
+  const stage = { tx: h.tx, next };
+  if (proof) stage.proof = await pack(me.key, proof, 'approval/' + h.tx);
+  const active = await req('state');
+  if (active.transfer?.tx !== h.tx || active.transfer.nextId !== h.nextId)
+    throw Error('转让状态有变化，请重新打开');
+  if ((await store('me'))?.pending?.tx === h.tx)
+    throw Error('本机已尝试提交。请刷新查看结果，若仍未完成，请取消转让后重新发起。');
+  await updateDevice(me, null, { stage });
+}
+// A lost final response must not strand either browser. Verify the new device
+// against the server and decrypt its ring before replacing the previous login.
+async function adoptHandoff() {
+  const saved = await store('me');
+  if (!saved || saved.id !== me.id) {
+    leave();
+    return true;
+  }
+  const pending = saved.pending;
+  if (!pending) return false;
+  const next = await openCredential(me, pending.next);
+  let current;
+  try {
+    current = await api('state', { token: next.token });
+  } catch (e) {
+    if (e.status === 401) return false;
+    throw e;
+  }
+  await readRing(next, current);
+  await updateDevice(me, { ...pending.next, v: current.v }, { adopt: pending.tx });
+  await store('resume', null);
+  leave(true);
+  return true;
+}
+
+function devices(actions = false, ownerId = state?.ownerId) {
   return Object.entries(ring.names)
     .map(
       ([id, name]) =>
@@ -367,10 +556,20 @@ function devices(actions = false) {
         '<span class="cut">' +
         esc(name) +
         '</span>' +
+        (id === ownerId || (id === me.id && ring.members)
+          ? '<span class="tag">主设备</span>'
+          : '') +
         (id === me.id
           ? '<span class="tag">本机</span>'
           : actions && ring.members
-            ? '<button class="danger action" data-remove="' + esc(id) + '">移除</button>'
+            ? (!state.transfer
+                ? '<button class="action promote" data-promote="' +
+                  esc(id) +
+                  '">设为主设备</button>'
+                : '') +
+              '<button class="danger action" data-remove="' +
+              esc(id) +
+              '">移除</button>'
             : '') +
         '</div>',
     )
@@ -465,6 +664,8 @@ function settings() {
   if ($('retention')) click('retention', retentionSettings);
   window.mountAppearance($('appearance'));
   if ($('inviteMore')) click('inviteMore', addDevice);
+  for (const btn of panel.querySelectorAll('[data-promote]'))
+    btn.onclick = () => beginTransfer(btn.dataset.promote);
   panel.querySelectorAll('[data-remove]').forEach(
     (btn) =>
       (btn.onclick = () => {
@@ -530,6 +731,7 @@ const pinField = (id, title) =>
   id +
   '" inputmode="numeric" autocomplete="off" required minlength="6" maxlength="12" pattern="[0-9]{6,12}" placeholder="6 至 12 位数字"></label>';
 function managePin() {
+  if (state.transfer) throw Error('请在转让完成或取消后更改应用锁');
   const enabled = !!me.guard;
   modal(
     '<h2>本机应用锁</h2><p>只保护这个浏览器。重新打开或闲置 5 分钟后需要 PIN，锁定会中断传输并清空未发送的草稿。</p>' +
@@ -671,20 +873,28 @@ async function sync(force = false) {
   }
   polling = true;
   try {
+    const priorTransfer = state?.transfer;
     const s = await req('state?r=' + (force ? '' : lastRev));
     status(false);
     if (s.same) return;
     if (!state || !ring || state.v !== s.v) {
       ring = await readRing(me, s);
       me.v = s.v;
-      await updateDevice(me);
-      $('roster').innerHTML = devices();
+      await updateDevice(
+        me,
+        null,
+        me.pending && s.transfer?.tx !== me.pending.tx ? { discard: me.pending.tx } : undefined,
+      );
+      $('roster').innerHTML = devices(false, s.ownerId);
       $('qty').textContent = Object.keys(ring.names).length;
       $('invite').hidden = !ring.members;
     }
     const descend = force || !state || nearEnd(),
       previous = state?.latest;
     state = s;
+    if (priorTransfer && s.transfer?.tx !== priorTransfer.tx)
+      await updateDevice(me, null, { discard: priorTransfer.tx });
+    handleTransferStatus(priorTransfer, s.transfer);
     $('usage').textContent = formatSize(s.usage) + ' / ' + formatSize(s.quota);
     $('capacity').value = (s.usage / s.quota) * 100;
     let list = [];
@@ -703,6 +913,7 @@ async function sync(force = false) {
     if (!descend && s.latest > previous) say('有新消息，向下滚动查看');
   } catch (e) {
     if (e.status === 401) {
+      if (await adoptHandoff()) return;
       clearInterval(inviteTimer);
       clearInterval(waitTimer);
       if (dialog.open) dialog.close();
@@ -727,7 +938,7 @@ async function sync(force = false) {
     if (force || !state || e.name === 'OperationError') throw e;
   } finally {
     polling = false;
-    if (rerun) {
+    if (rerun && !leaving) {
       rerun = false;
       safe(() => sync(true))();
     }
@@ -887,8 +1098,8 @@ function render(bottom = false) {
       ({ data, star }) =>
         (tab === 0 ||
           (tab === 1 && star) ||
-          (tab === 2 && data.file && fileKind(data.file) !== 'application') ||
-          (tab === 3 && data.file)) &&
+          (tab === 2 && data.file && isVisual(data.file)) ||
+          (tab === 3 && data.file && !isVisual(data.file))) &&
         (!query ||
           String(data.text || data.file?.name || '')
             .toLowerCase()
@@ -919,7 +1130,9 @@ function render(bottom = false) {
         ? '在下方输入文字，或选择一张照片。已配对的设备都可以看到你发来的内容。'
         : query
           ? '试试其他关键词，或加载更早的消息。'
-          : '发送后，你可以在这里查看相关内容。') +
+          : tab === 3
+            ? '文档、压缩包等会显示在这里。照片和视频请到「图片与视频」查看。'
+            : '发送后，你可以在这里查看相关内容。') +
       '</p>' +
       (first && ring?.members && Object.keys(ring.names).length === 1
         ? '<button id="emptyPair" class="soft">' + icon('plus') + '配对另一台设备</button>'
@@ -1318,7 +1531,14 @@ async function upload(j) {
   const name = file.name
     .replace(/[\u0000-\u001f\u007f\\/\u202a-\u202e\u2066-\u2069]/g, '_')
     .slice(0, 240);
-  await deliver(meta, { file: { key: j.raw, name: name || 'file', type: previewType(file.type) } });
+  await deliver(meta, {
+    file: {
+      key: j.raw,
+      name: name || 'file',
+      type: previewType(file.type),
+      ...(isVisual(file) ? { visual: true } : {}),
+    },
+  });
   await clearResume(j.id);
 }
 async function pump() {

@@ -209,15 +209,143 @@ test('private room lifecycle, storage, offline sync and revocation', async (t) =
       assert.equal((await call(a, 'state')).days, 7);
     },
   );
-  await t.test('revocation rotates future keys, rejects old sessions and stale sends', async () => {
-    await call(a, 'rotate', await rotate(a, [owner.member], ring.keys));
-    await call(b, 'state', null, 401);
-    await call(b, 'blob/' + file.id + '/0', null, 401);
-    await call(a, 'send', { ...row }, 409);
-    const next = await readRing(a, await call(a, 'state'));
-    assert(next.keys[3]);
-    assert(!ring.keys[3]);
-    await call(a, 'msg/' + file.id, null, 200, 'DELETE');
-    await call(a, 'blob/' + file.id + '/0', null, 404);
-  });
+  await t.test(
+    'two-sided ownership transfer, cancellation, recovery, data and independent peers',
+    async () => {
+      const { DatabaseSync } = await import('node:sqlite');
+      const { acceptTransfer, finishTransfer } = await import('../public/transfer.js');
+      const fresh = await identity(random());
+      fresh.member.name = 'THIRD-DEVICE';
+      const pair = await invitation(random(24));
+      await call(a, 'invite', { ticket: pair.ticket });
+      await call(null, 'join', {
+        ticket: pair.ticket,
+        box: await pack(pair.key, fresh.member, 'invite/' + pair.ticket),
+      });
+      await call(a, 'rotate', {
+        ...(await rotate(a, [...ring.members, fresh.member], ring.keys)),
+        ticket: pair.ticket,
+      });
+      const peer = fresh.local;
+      const state = await call(a, 'state');
+      ring = await readRing(a, state);
+      a.v = b.v = state.v;
+      const start = { target: b.id, v: a.v };
+      await call(b, 'transfer/start', start, 403);
+      await call(a, 'transfer/start', { ...start, target: a.id }, 400);
+      const expired = await call(a, 'transfer/start', start);
+      const db = new DatabaseSync(join(root, 'store.sqlite'));
+      db.exec('UPDATE handoff SET expires=0');
+      db.close();
+      await call(b, 'transfer/accept', expired, 410);
+      const early = await call(a, 'transfer/start', start);
+      await call(a, 'transfer/start', start, 409);
+      await call(peer, 'transfer/cancel', early, 403);
+      await call(b, 'transfer/cancel', early);
+      await call(b, 'transfer/accept', early, 410);
+      const again = await call(a, 'transfer/start', start);
+      const first = await acceptTransfer(b, (await call(b, 'state')).transfer, random());
+      await call(b, 'transfer/accept', first.body);
+      await call(a, 'transfer/cancel', again);
+      await call(a, 'transfer/finish', again, 410);
+      assert.equal((await call(a, 'state')).owner, true);
+      const { tx } = await call(a, 'transfer/start', start);
+      const h = (await call(b, 'state')).transfer;
+      assert.equal((await call(peer, 'state')).transfer, null);
+      await call(a, 'transfer/finish', { tx }, 409);
+      await call(a, 'invite', { ticket: random() }, 409);
+      await call(peer, 'start', { id: random(16), size: 500, v: a.v }, 409);
+      const newSeed = random();
+      const accept = await acceptTransfer(b, h, newSeed);
+      await call(a, 'transfer/accept', accept.body, 403);
+      await call(peer, 'transfer/accept', accept.body, 403);
+      await call(b, 'transfer/accept', accept.body);
+      await call(b, 'transfer/accept', accept.body, 409);
+      await stop();
+      await launch();
+      const ready = (await call(a, 'state')).transfer;
+      await assert.rejects(finishTransfer(a, ring, ready, 'xxxxxx'));
+      await assert.rejects(finishTransfer(a, ring, { ...ready, nextId: random(16) }, accept.proof));
+      const finish = await finishTransfer(a, ring, ready, accept.proof);
+      await call(b, 'transfer/finish', finish.body, 403);
+      await call(
+        a,
+        'transfer/finish',
+        { ...finish.body, devices: finish.body.devices.slice(1) },
+        400,
+      );
+      await call(
+        a,
+        'transfer/finish',
+        {
+          ...finish.body,
+          devices: finish.body.devices.map((d) =>
+            d.id === peer.id ? { ...d, auth: random() } : d,
+          ),
+        },
+        400,
+      );
+      assert.equal((await call(b, 'state')).owner, false);
+      await call(a, 'transfer/finish', finish.body);
+      await stop();
+      await launch();
+      await call(a, 'state', null, 401);
+      await call((await identity(seed)).local, 'state', null, 401);
+      await call(b, 'state', null, 401);
+      const next = (await identity(newSeed)).local,
+        former = finish.local;
+      const after = await call(next, 'state');
+      assert.equal(after.owner, true);
+      const ownerRing = await readRing(next, after);
+      assert(!ownerRing.members.find((m) => m.id === next.id).raw);
+      assert.equal(ownerRing.members.length, 3);
+      assert(!ring.keys[after.v]);
+      for (const dev of [peer, former, next]) {
+        const s = await call(dev, 'state');
+        assert.equal(s.ownerId, next.id);
+        const r = await readRing(dev, s);
+        assert.equal(!!r.members, dev === next);
+        assert.equal(r.keys[after.v], ownerRing.keys[after.v]);
+        const message = await readMessage(r, await call(dev, 'item/' + file.id));
+        assert.equal(message.file.name, filename);
+        const part = await call(dev, 'blob/' + file.id + '/0');
+        assert(
+          Buffer.from(await open(await aes(message.file.key), part, partLabel(file, 0))).equals(
+            data.subarray(0, CHUNK),
+          ),
+        );
+      }
+      await call(former, 'invite', { ticket: random() }, 403);
+      await call(former, 'transfer/start', { v: after.v, target: peer.id }, 403);
+      await call(
+        next,
+        'rotate',
+        await rotate(
+          next,
+          ownerRing.members.filter((m) => m.id !== former.id),
+          ownerRing.keys,
+        ),
+      );
+      await call(former, 'state', null, 401);
+      const latest = await call(next, 'state');
+      await call(former, 'blob/' + file.id + '/0', null, 401);
+      await call(next, 'send', { ...row }, 409);
+      assert(!ownerRing.keys[latest.v]);
+      assert(!latest.wrap);
+      assert.equal((await readRing(next, latest)).members.length, 2);
+      assert.equal(
+        (await readRing(peer, await call(peer, 'state'))).keys[latest.v],
+        (await readRing(next, latest)).keys[latest.v],
+      );
+      for (const entry of readdirSync(root, { recursive: true })) {
+        const path = join(root, entry);
+        if (!statSync(path).isFile()) continue;
+        const buf = readFileSync(path);
+        for (const value of [newSeed, next.token, former.token, ...Object.values(ownerRing.keys)])
+          assert(!buf.includes(value));
+      }
+      await call(next, 'msg/' + file.id, null, 200, 'DELETE');
+      await call(next, 'blob/' + file.id + '/0', null, 404);
+    },
+  );
 });
