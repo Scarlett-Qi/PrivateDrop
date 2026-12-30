@@ -1,0 +1,14 @@
+# Optional overlay for cloudflared running in a container on the same host.
+# Connect cloudflared to this dedicated external network first. Do not share
+# the network with unrelated containers. Do not add host/public port mappings.
+# Use http://privatedrop-web:8787 as the Cloudflare Tunnel HTTP service.
+services:
+  app:
+    networks:
+      pd_edge:
+        aliases:
+          - privatedrop-web
+networks:
+  pd_edge:
+    external: true
+    name: privatedrop-edge

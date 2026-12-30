@@ -1,0 +1,7 @@
+*
+!Dockerfile
+!public/
+!public/**
+!server.mjs
+!QR-LICENSE.txt
+!package.json

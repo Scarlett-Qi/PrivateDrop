@@ -1,0 +1,434 @@
+// PrivateDrop relay. Node 24+, no dependencies. All message and device envelopes are opaque.
+import { createServer } from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
+import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
+import {
+  readFileSync,
+  writeFileSync,
+  rmSync,
+  mkdirSync,
+  existsSync,
+  renameSync,
+  readdirSync,
+} from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+process.umask(0o077);
+const home = fileURLToPath(new URL('./public/', import.meta.url));
+const root = resolve(process.env.DATA_DIR || './data'),
+  blobs = join(root, 'chunks'),
+  setup = join(root, 'setup-code');
+mkdirSync(blobs, { recursive: true });
+const port = Number(process.env.PORT || 8787),
+  bind = process.env.HOST || '127.0.0.1';
+const GiB = 2 ** 30,
+  chunk = 4 * 1024 * 1024,
+  day = 86400000;
+const quota = Number(process.env.QUOTA_GIB || 20) * GiB,
+  age = Number(process.env.KEEP_DAYS || 7) * day;
+if (!Number.isSafeInteger(quota) || quota < chunk || !Number.isSafeInteger(age) || age < day)
+  throw Error('Invalid limits');
+const db = new DatabaseSync(join(root, 'store.sqlite'));
+db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=3000;
+CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY, auth TEXT UNIQUE, owner INTEGER, box TEXT);
+CREATE TABLE IF NOT EXISTS settings(v INTEGER);
+INSERT INTO settings SELECT 0 WHERE NOT EXISTS(SELECT 1 FROM settings);
+CREATE TABLE IF NOT EXISTS invite(ticket TEXT PRIMARY KEY,expires INTEGER,box TEXT);
+CREATE TABLE IF NOT EXISTS posts(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE,author TEXT,v INTEGER,
+ box TEXT, size INTEGER, time INTEGER,star INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY,author TEXT,v INTEGER,size INTEGER,time INTEGER);
+CREATE TABLE IF NOT EXISTS parts(id TEXT,idx INTEGER,PRIMARY KEY(id,idx));`);
+const one = (q, ...p) => db.prepare(q).get(...p),
+  rows = (q, ...p) => db.prepare(q).all(...p),
+  run = (q, ...p) => db.prepare(q).run(...p);
+const ver = () => one('SELECT v FROM settings').v;
+const hash = (s) => createHash('sha256').update(s).digest('base64url');
+const rand = () => randomBytes(32).toString('base64url');
+const usage = () =>
+  one(
+    'SELECT coalesce(sum(size),0) AS n FROM (SELECT size FROM drafts UNION ALL SELECT size+length(box) FROM posts)',
+  ).n;
+let revision = rand();
+function changed() {
+  revision = rand();
+}
+function transaction(fn) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    fn();
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+function delFiles(id) {
+  run('DELETE FROM parts WHERE id=?', id);
+  rmSync(join(blobs, id), { recursive: true, force: true });
+}
+function clean() {
+  const t = Date.now();
+  run('DELETE FROM invite WHERE expires<=?', t);
+  const expired = rows(
+    'SELECT id FROM posts WHERE star=0 AND time<? UNION SELECT id FROM drafts WHERE time<?',
+    t - age,
+    t - day,
+  );
+  for (const { id } of expired) {
+    run('DELETE FROM posts WHERE id=?', id);
+    run('DELETE FROM drafts WHERE id=?', id);
+    delFiles(id);
+    changed();
+  }
+}
+if (!ver()) {
+  if (!existsSync(setup)) writeFileSync(setup, rand() + '\n', { mode: 0o600 });
+  console.log('首次启动。在容器内运行 cat /data/setup-code 查看一次性初始化码。');
+} else rmSync(setup, { force: true });
+clean();
+for (const id of readdirSync(blobs)) {
+  if (!one('SELECT id FROM posts WHERE id=? UNION SELECT id FROM drafts WHERE id=?', id, id))
+    delFiles(id);
+}
+setInterval(clean, 60000).unref();
+function check(ok, status = 400, msg = '请求参数无效') {
+  if (!ok) throw Object.assign(Error(msg), { status });
+}
+const token = (s) => typeof s === 'string' && /^[A-Za-z0-9_-]{43}$/.test(s);
+const validId = (s) => typeof s === 'string' && /^[a-zA-Z0-9_-]{22}$/.test(s);
+const envelope = (s, n = 262144) =>
+  typeof s === 'string' && s.length >= 39 && s.length <= n && /^[A-Za-z0-9_-]+$/.test(s);
+const device = (d) => d && validId(d.id) && token(d.auth) && envelope(d.box);
+function identity(req) {
+  const s = req.headers.authorization?.slice(7);
+  return token(s) && one('SELECT id,owner FROM devices WHERE auth=?', hash(s));
+}
+const attempts = new Map();
+function limit(req) {
+  const ip = req.socket.remoteAddress;
+  const t = Date.now(),
+    a = attempts.get(ip) || { n: 0, until: t + 60000 };
+  if (t >= a.until) {
+    a.n = 0;
+    a.until = t + 60000;
+  }
+  attempts.set(ip, a);
+  check(++a.n <= 120, 429, '请求过多，稍后重试');
+}
+setInterval(() => attempts.clear(), 60000).unref();
+async function body(req, max) {
+  check(Number(req.headers['content-length'] || 0) <= max, 413, '请求过大');
+  let size = 0;
+  const pieces = [];
+  for await (const part of req) {
+    size += part.length;
+    check(size <= max, 413, '请求过大');
+    pieces.push(part);
+  }
+  return Buffer.concat(pieces);
+}
+const types = {
+  html: 'text/html; charset=utf-8',
+  js: 'text/javascript; charset=utf-8',
+  css: 'text/css; charset=utf-8',
+  webmanifest: 'application/manifest+json',
+  png: 'image/png',
+  svg: 'image/svg+xml',
+};
+const web = new Map(
+  readdirSync(home)
+    .filter((x) => types[x.split('.').pop()])
+    .map((x) => ['/' + x, { t: types[x.split('.').pop()], b: readFileSync(join(home, x)) }]),
+);
+let uploads = 0;
+async function handle(req, res) {
+  const method = req.method,
+    url = new URL(req.url, 'http://localhost'),
+    p = url.pathname;
+  res.setTimeout(120000, () => res.destroy());
+  Object.entries({
+    'Cache-Control': 'private, no-store, no-transform',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'Permissions-Policy': 'camera=(),microphone=(),geolocation=()',
+    'Content-Security-Policy':
+      "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; worker-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  }).forEach(([k, v]) => res.setHeader(k, v));
+  const ok = (obj = { ok: true }) => {
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(obj));
+  };
+  const path = method + ' ' + p;
+  if (path === 'GET /healthz') return ok();
+  if (!p.startsWith('/api/')) {
+    const asset = web.get(p === '/' ? '/index.html' : p);
+    check(method === 'GET' && asset, 404, '未找到');
+    res.setHeader('Content-Type', asset.t);
+    return res.end(asset.b);
+  }
+  check(
+    req.headers['x-private-drop'] === '1' &&
+      (!req.headers['sec-fetch-site'] ||
+        ['none', 'same-origin'].includes(req.headers['sec-fetch-site'])),
+    403,
+    '仅允许同源请求',
+  );
+  if (path === 'GET /api/info') return ok({ ready: !!ver() });
+  let b = {};
+  if (method === 'POST') {
+    const adminPath = p === '/api/rotate';
+    if (adminPath) check(identity(req)?.owner, 403, '需要主设备');
+    else if (p !== '/api/setup' && p !== '/api/join') check(identity(req), 401, '设备未授权');
+    const data = await body(req, adminPath ? 4200000 : p === '/api/join' ? 8192 : 300000);
+    try {
+      b = JSON.parse(data);
+    } catch {
+      check(false);
+    }
+    check(b && typeof b === 'object');
+  }
+  if (path === 'POST /api/setup') {
+    limit(req);
+    check(!ver(), 409, '已完成初始化');
+    check(
+      device(b.owner) &&
+        token(b.code) &&
+        timingSafeEqual(Buffer.from(b.code), Buffer.from(readFileSync(setup, 'utf8').trim())),
+      403,
+      '初始化码有误',
+    );
+    transaction(() => {
+      run('INSERT INTO devices VALUES(?,?,1,?)', b.owner.id, b.owner.auth, b.owner.box);
+      run('UPDATE settings SET v=1');
+    });
+    rmSync(setup, { force: true });
+    changed();
+    return ok();
+  }
+  if (path === 'POST /api/join') {
+    limit(req);
+    check(token(b.ticket) && envelope(b.box, 4096));
+    const r = run(
+      'UPDATE invite SET box=? WHERE ticket=? AND expires>? AND (box IS NULL OR box=?)',
+      b.box,
+      b.ticket,
+      Date.now(),
+      b.box,
+    );
+    check(r.changes, 410, '配对码已过期或已使用，请重新生成');
+    return ok();
+  }
+  const me = identity(req);
+  check(me, 401, '设备尚未获准或已移除');
+  const owner = () => check(me.owner, 403, '仅主设备可操作');
+  if (path === 'GET /api/state') {
+    if (url.searchParams.get('r') === revision) return ok({ same: true });
+    return ok({
+      v: ver(),
+      r: revision,
+      owner: !!me.owner,
+      box: one('SELECT box FROM devices WHERE id=?', me.id).box,
+      usage: usage(),
+      quota,
+      days: age / day,
+      latest: one('SELECT max(seq) AS n FROM posts').n || 0,
+    });
+  }
+  if (path === 'POST /api/invite') {
+    owner();
+    check(token(b.ticket));
+    run('DELETE FROM invite');
+    run('INSERT INTO invite VALUES(?,?,NULL)', b.ticket, Date.now() + 300000);
+    return ok();
+  }
+  if (path === 'GET /api/invite') {
+    owner();
+    return ok(one('SELECT * FROM invite WHERE expires>?', Date.now()) || {});
+  }
+  if (path === 'DELETE /api/invite') {
+    owner();
+    run('DELETE FROM invite');
+    return ok();
+  }
+  if (path === 'POST /api/rotate') {
+    owner();
+    check(b.v === ver() + 1, 409, '设备列表已更新，请刷新');
+    const list = b.devices;
+    check(
+      Array.isArray(list) &&
+        list.length > 0 &&
+        list.length <= 16 &&
+        list.every(device) &&
+        new Set(list.map((d) => d.id)).size === list.length,
+    );
+    check(list.some((d) => d.id === me.id));
+    const old = rows('SELECT id,auth FROM devices'),
+      added = list.filter((d) => !old.some((o) => o.id === d.id && o.auth === d.auth));
+    if (added.length)
+      check(
+        added.length === 1 &&
+          token(b.ticket) &&
+          one(
+            'SELECT 1 FROM invite WHERE ticket=? AND box IS NOT NULL AND expires>?',
+            b.ticket,
+            Date.now(),
+          ),
+        409,
+        '配对已过期',
+      );
+    const stale = rows('SELECT id FROM drafts');
+    transaction(() => {
+      run('DELETE FROM devices');
+      run('DELETE FROM invite');
+      for (const d of list)
+        run('INSERT INTO devices VALUES(?,?,?,?)', d.id, d.auth, +(d.id === me.id), d.box);
+      run('UPDATE settings SET v=?', b.v);
+      run('DELETE FROM drafts');
+    });
+    changed();
+    for (const d of stale) delFiles(d.id);
+    return ok();
+  }
+  if (path === 'GET /api/list') {
+    const before = Number(url.searchParams.get('before') || Number.MAX_SAFE_INTEGER);
+    check(Number.isSafeInteger(before));
+    return ok(rows('SELECT * FROM posts WHERE seq<? ORDER BY seq DESC LIMIT 40', before));
+  }
+  function current() {
+    check(b.v === ver(), 409, '设备密钥有变化，请刷新后重试');
+  }
+  if (path === 'POST /api/start') {
+    current();
+    check(validId(b.id) && Number.isSafeInteger(b.size) && b.size > 0 && b.size <= quota);
+    const prev = one('SELECT * FROM drafts WHERE id=? AND author=? AND size=?', b.id, me.id, b.size);
+    if (!prev) {
+      check(
+        !one('SELECT 1 FROM posts WHERE id=? UNION SELECT 1 FROM drafts WHERE id=?', b.id, b.id),
+        409,
+        '标识已占用',
+      );
+      check(
+        usage() + b.size <= quota && one('SELECT count(*) n FROM drafts').n < 64,
+        413,
+        '空间不足或待传文件太多',
+      );
+      mkdirSync(join(blobs, b.id), { recursive: true });
+      run('INSERT INTO drafts VALUES(?,?,?,?,?)', b.id, me.id, b.v, b.size, Date.now());
+    }
+    return ok({ parts: rows('SELECT idx FROM parts WHERE id=?', b.id).map((r) => r.idx) });
+  }
+  const match = /^\/api\/blob\/([a-zA-Z0-9_-]{22})\/(\d{1,7})$/.exec(p);
+  if (match) {
+    const id = match[1],
+      i = Number(match[2]),
+      f = join(blobs, id, String(i));
+    if (method === 'GET') {
+      check(one('SELECT 1 FROM posts WHERE id=?', id) && existsSync(f), 404, '文件已失效');
+      res.setHeader('Content-Type', 'application/octet-stream');
+      return res.end(readFileSync(f));
+    }
+    if (method === 'PUT') {
+      const draft = () => one('SELECT * FROM drafts WHERE id=? AND author=?', id, me.id);
+      const d = draft();
+      check(d && i < Math.ceil(d.size / chunk), 404, '上传已失效，请重新发送');
+      const len = Math.min(chunk, d.size - i * chunk) + 28;
+      check(uploads < 10, 503, '服务忙');
+      uploads++;
+      try {
+        const data = await body(req, len);
+        check(data.length === len);
+        check(draft() && identity(req)?.id === me.id, 409, '设备列表变化，请重新发送');
+        if (!one('SELECT 1 FROM parts WHERE id=? AND idx=?', id, i)) {
+          writeFileSync(f + '.tmp', data);
+          renameSync(f + '.tmp', f);
+          run('INSERT INTO parts VALUES(?,?)', id, i);
+          run('UPDATE drafts SET time=? WHERE id=?', Date.now(), id);
+        }
+      } finally {
+        uploads--;
+      }
+      return ok();
+    }
+  }
+  if (path === 'POST /api/send') {
+    current();
+    check(validId(b.id) && envelope(b.box, 100000));
+    const prev = one('SELECT * FROM posts WHERE id=?', b.id);
+    if (prev) {
+      check(prev.author === me.id, 403);
+      return ok();
+    }
+    const d = one('SELECT * FROM drafts WHERE id=?', b.id);
+    if (d)
+      check(
+        d.author === me.id &&
+          one('SELECT count(*) n FROM parts WHERE id=?', b.id).n === Math.ceil(d.size / chunk),
+        409,
+        '文件尚未完整上传',
+      );
+    check((d?.size || 0) === b.size);
+    check(usage() + b.box.length <= quota, 413, '空间已满，请删除旧消息');
+    transaction(() => {
+      run(
+        'INSERT INTO posts(id,author,v,box,size,time) VALUES(?,?,?,?,?,?)',
+        b.id,
+        me.id,
+        b.v,
+        b.box,
+        b.size,
+        Date.now(),
+      );
+      run('DELETE FROM drafts WHERE id=?', b.id);
+    });
+    changed();
+    return ok();
+  }
+  const item = /^\/api\/item\/([a-zA-Z0-9_-]{22})$/.exec(p);
+  if (item && method === 'GET') {
+    const row = one('SELECT * FROM posts WHERE id=?', item[1]);
+    check(row, 404, '文件不存在');
+    return ok(row);
+  }
+  const action = /^\/api\/(msg|star|draft)\/([a-zA-Z0-9_-]{22})$/.exec(p);
+  if (action) {
+    const [, kind, id] = action;
+    if (method === 'DELETE' && kind === 'draft') {
+      if (run('DELETE FROM drafts WHERE id=? AND author=?', id, me.id).changes) delFiles(id);
+      return ok();
+    }
+    if (method === 'DELETE' && kind === 'msg') {
+      if (run('DELETE FROM posts WHERE id=?', id).changes) delFiles(id);
+      changed();
+      return ok();
+    }
+    if (method === 'POST' && kind === 'star') {
+      run('UPDATE posts SET star=? WHERE id=?', b.star ? 1 : 0, id);
+      changed();
+      return ok();
+    }
+  }
+  check(false, 404, '未知接口');
+}
+const server = createServer({ maxHeaderSize: 16384, requestTimeout: 120000 }, (req, res) => {
+  handle(req, res).catch((e) => {
+    if (!e.status) console.error('Internal error', e.code || e.name);
+    if (res.headersSent) return res.destroy();
+    res.writeHead(e.status || 500, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ error: e.status ? e.message : '服务异常，请检查磁盘和日志' }));
+  });
+});
+server.listen(port, bind, () =>
+  console.log('PrivateDrop  http://' + bind + ':' + server.address().port),
+);
+
+for (const sig of ['SIGINT', 'SIGTERM'])
+  process.once(sig, () => {
+    server.close(() => {
+      db.close();
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 8000).unref();
+  });
