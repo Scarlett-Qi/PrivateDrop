@@ -21,15 +21,24 @@ function load(value, dark = false) {
     getElementById: () => null,
   };
   const source = readFileSync(new URL('../public/appearance.js', import.meta.url), 'utf8');
+  const window = { addEventListener: (key, fn) => (listeners[key] = fn) };
   runInNewContext(source, {
-    window: { addEventListener: (key, fn) => (listeners[key] = fn) },
+    window,
     document,
     matchMedia: () => ({ matches: dark, addEventListener() {} }),
-    localStorage: { getItem: () => value },
+    localStorage: {
+      getItem: () => value,
+      setItem(key, next) {
+        assert.equal(key, 'privatedrop.appearance.v1');
+        value = next;
+      },
+    },
   });
   return {
     props,
     root,
+    mount: window.mountAppearance,
+    saved: () => value,
     change(next) {
       value = next;
       listeners.storage({ key: 'privatedrop.appearance.v1' });
@@ -38,7 +47,7 @@ function load(value, dark = false) {
 }
 test('theme migration and cross-tab reset preserve presets and reject invalid CSS', () => {
   const { props, root, change } = load('violet:system', true);
-  assert.deepEqual(root.dataset, { color: 'violet', mode: 'dark' });
+  assert.deepEqual(root.dataset, { color: 'violet', mode: 'dark', layout: 'classic' });
   change('custom:light:#abcDEF');
   assert.equal(props.get('--picked'), '#ABCDEF');
   assert.equal(root.dataset.color, 'custom');
@@ -46,8 +55,31 @@ test('theme migration and cross-tab reset preserve presets and reject invalid CS
   assert.equal(props.has('--solid'), false);
   assert.equal(props.get('--picked'), '#ABCDEF');
   change('custom:unknown:url(unsafe)');
-  assert.deepEqual(root.dataset, { color: 'teal', mode: 'light' });
+  assert.deepEqual(root.dataset, { color: 'teal', mode: 'light', layout: 'classic' });
   assert(![...props.values()].some((s) => s.includes('unsafe')));
+});
+test('layouts preserve old custom colors and remain independent of color and mode', () => {
+  const { mount, root, props, saved, change } = load('custom:system:#306adb', true);
+  const host = { querySelector: () => ({}) };
+  mount(host);
+  const select = (name, value) => host.onchange({ target: { name, value } });
+  assert.equal(root.dataset.layout, 'classic');
+  for (const layout of ['float', 'journal', 'compact', 'classic']) {
+    select('layout', layout);
+    assert.equal(saved(), 'custom:system:#306ADB:' + layout);
+    assert.deepEqual(root.dataset, { color: 'custom', mode: 'dark', layout });
+    assert.equal(props.get('--picked'), '#306ADB');
+    assert.equal(load(saved()).root.dataset.layout, layout);
+  }
+  change('blue:light:#306ADB:journal');
+  select('mode', 'dark');
+  select('theme', 'rose');
+  select('layout', 'unknown');
+  assert.equal(saved(), 'rose:dark:#306ADB:journal');
+  change('rose:dark:#306ADB:unknown');
+  assert.deepEqual(root.dataset, { color: 'rose', mode: 'dark', layout: 'classic' });
+  change(null);
+  assert.deepEqual(root.dataset, { color: 'teal', mode: 'light', layout: 'classic' });
 });
 function luminance(css) {
   const [r, g, b] = css

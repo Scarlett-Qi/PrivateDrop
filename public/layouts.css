@@ -1,0 +1,777 @@
+/* Classic is the base stylesheet. Each alternative shares its palette and controls. */
+.layouts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: clamp(5px, 2vw, 10px);
+}
+#appearance .layouts label {
+  flex-direction: column;
+  gap: 6px;
+  padding: 5px 5px 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  min-width: 0;
+}
+.layouts label:hover {
+  background: var(--muted);
+}
+#appearance .layouts label:has(:checked) {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: var(--tint);
+}
+.layouts label:has(:checked)::after {
+  content: '';
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--surface);
+  pointer-events: none;
+}
+.layouts label:has(:checked)::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  right: 1px;
+  width: 3px;
+  height: 6px;
+  transform: rotate(45deg);
+  border: solid var(--ink);
+  border-width: 0 1.8px 1.8px 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.layout-preview {
+  width: 100%;
+  height: auto;
+  border-radius: 7px;
+  color: var(--accent);
+  background: var(--muted);
+  pointer-events: none;
+}
+[value='float'] + .layout-preview {
+  background: linear-gradient(125deg, var(--tint-edge), var(--muted));
+}
+[value='journal'] + .layout-preview {
+  background: color-mix(in srgb, #edbc70 20%, var(--canvas));
+}
+
+/* 浮光 — freestanding panels, a two-column launcher and device avatars. */
+:root[data-layout='float'] {
+  --glass: color-mix(in srgb, var(--surface) 84%, transparent);
+  --shine: color-mix(in srgb, var(--surface) 80%, var(--tint-edge));
+  --elevation: 0 8px 28px #102c4610, 0 2px 5px #102c4606;
+  --pool:
+    radial-gradient(
+      ellipse at 7% 4%,
+      color-mix(in srgb, var(--accent) 18%, transparent),
+      transparent 54%
+    ),
+    radial-gradient(
+      ellipse at 93% 90%,
+      color-mix(in srgb, var(--accent) 14%, transparent),
+      transparent 53%
+    ),
+    radial-gradient(ellipse at 86% 2%, #99a2ff21, transparent 54%), var(--canvas);
+  & #shell,
+  & #gate {
+    background: var(--pool);
+  }
+  & #rail,
+  & header,
+  & .composer,
+  & .welcome {
+    border: 1px solid var(--shine);
+    background: var(--glass);
+    box-shadow: var(--elevation);
+    border-radius: 26px;
+  }
+  & #rail {
+    padding: 23px 16px;
+  }
+  & aside .brand {
+    margin: 0 6px 28px;
+  }
+  & #tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  & #tabs::before {
+    display: none;
+  }
+  & #tabs button {
+    background: var(--bg);
+    padding: 15px 1px 12px;
+    flex-direction: column;
+    gap: 6px;
+    border-radius: 17px;
+    font-size: 13px;
+  }
+  & #tabs button:hover {
+    background: var(--tint);
+  }
+  & #tabs button.active,
+  & #send:not(:disabled) {
+    background: var(--accent);
+    color: var(--ink);
+    box-shadow: 0 5px 14px color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+  & #tabs svg {
+    width: 23px;
+    height: 23px;
+  }
+  & .rule {
+    margin: 24px 8px 18px;
+  }
+  & #roster .device {
+    padding: 7px 2px;
+    gap: 6px;
+  }
+  & #roster svg,
+  & .meta svg {
+    border-radius: 50%;
+    background: var(--tint);
+    color: var(--accent);
+    width: 32px;
+    height: 32px;
+    padding: 7px;
+  }
+  & .tag,
+  & .soft,
+  & .primary,
+  & .icon,
+  & #search,
+  & .action,
+  & .add,
+  & #settings {
+    border-radius: 99px;
+  }
+  & #invite {
+    margin-top: 14px;
+    background: var(--tint);
+    justify-content: center;
+    padding: 10px;
+  }
+  & .meter {
+    margin: 14px 12px 0;
+  }
+  & header {
+    min-height: 68px;
+    padding: 10px 18px 10px 25px;
+  }
+  & #sync:not(.off) {
+    background: var(--tint);
+    padding: 5px 10px;
+    border-radius: 30px;
+  }
+  & #info {
+    background: var(--tint);
+    color: var(--accent);
+  }
+  & #transferBar {
+    border: none;
+    border-radius: 20px;
+    margin-top: 8px;
+  }
+  & .lane {
+    width: min(910px, 95%);
+  }
+  & .date {
+    padding: 4px 15px;
+    background: var(--glass);
+    border-radius: 20px;
+  }
+  & .post {
+    position: relative;
+    padding-left: 49px;
+    margin-bottom: 16px;
+  }
+  & .mine {
+    padding: 0 49px 0 0;
+  }
+  & .meta svg {
+    position: absolute;
+    left: 0;
+    top: 23px;
+    width: 38px;
+    height: 38px;
+    padding: 9px;
+    background: var(--surface);
+    box-shadow: var(--elevation);
+  }
+  & .mine .meta svg {
+    left: auto;
+    right: 0;
+    background: var(--my-bubble);
+  }
+  & .meta {
+    margin-inline: 8px;
+    max-width: calc(100% - 16px);
+  }
+  & .mine .meta {
+    flex-direction: row-reverse;
+  }
+  & .bubble {
+    border: none;
+    border-radius: 7px 22px 22px;
+    box-shadow: var(--elevation);
+  }
+  & .mine .bubble {
+    border-radius: 22px 7px 22px 22px;
+  }
+  & .mine .bubble:not(.file) {
+    background: var(--accent);
+    color: var(--ink);
+  }
+  & .filecard {
+    padding: 8px;
+  }
+  & .fileicon,
+  & .thumb {
+    border-radius: 16px;
+  }
+  & .actions {
+    margin: 4px 2px 0;
+  }
+  & .action:hover {
+    background: var(--surface);
+  }
+  & .composer {
+    align-items: flex-end;
+    padding: 10px 12px;
+    border-radius: 32px;
+    background: var(--surface);
+    box-shadow:
+      0 12px 30px #122b4912,
+      0 2px 5px #122b490a;
+  }
+  & .composer:focus-within {
+    border-color: var(--focus);
+    box-shadow: var(--elevation);
+  }
+  & .tools {
+    border: 0;
+    border-radius: 26px;
+    background: var(--bg);
+    padding: 3px;
+    margin: 0;
+    color: var(--accent);
+  }
+  & .tools .icon {
+    color: var(--accent);
+  }
+  & dialog {
+    border-radius: 26px;
+  }
+  & dialog::backdrop {
+    backdrop-filter: blur(7px);
+    background: #1126384d;
+  }
+  & .job {
+    border-radius: 20px;
+  }
+  @media (min-width: 741px) {
+    & #shell {
+      padding: clamp(12px, 1.6vw, 26px);
+      gap: clamp(12px, 1.6vw, 26px);
+      grid-template-columns: clamp(214px, 21vw, 258px) minmax(0, 1fr);
+    }
+    & #dock {
+      padding-bottom: 0;
+    }
+  }
+  @media (min-width: 741px) and (max-width: 1000px) {
+    & #rail {
+      padding-inline: 11px;
+    }
+    & .headline {
+      display: block;
+    }
+    & header {
+      gap: 8px;
+      padding: 9px 13px;
+    }
+    & #sync:not(.off) {
+      padding: 0;
+      background: transparent;
+    }
+    & #search {
+      max-width: 35%;
+    }
+  }
+  @media (max-width: 740px) {
+    & #rail {
+      border-radius: 0 25px 25px 0;
+      background: var(--surface);
+    }
+    & header {
+      margin: 10px 9px 0;
+      min-height: 62px;
+      padding: 7px 10px;
+      border-radius: 21px;
+      gap: 5px;
+    }
+    & #sync:not(.off) {
+      padding: 0;
+      background: transparent;
+    }
+    & .lane {
+      width: calc(100% - 22px);
+    }
+    & .post {
+      max-width: 96%;
+      padding-left: 38px;
+    }
+    & .mine {
+      padding: 0 38px 0 0;
+    }
+    & .meta svg {
+      width: 31px;
+      height: 31px;
+      padding: 7px;
+    }
+    & .composer {
+      gap: 6px;
+      padding: 6px;
+      border-radius: 26px;
+    }
+    & .tools {
+      padding: 3px 1px;
+    }
+    & #gate .welcome {
+      border-radius: 0;
+      border: none;
+    }
+  }
+}
+
+/* 手账 — ruled paper, punched binding, tab markers and taped notes. */
+:root[data-layout='journal'] {
+  --sheet: color-mix(in srgb, var(--canvas) 91%, #d9a454);
+  --note: color-mix(in srgb, var(--surface) 96%, #efb55c);
+  --rule: color-mix(in srgb, var(--sub) 13%, transparent);
+  --binding: color-mix(in srgb, var(--sub) 43%, var(--sheet));
+  --tape:
+    repeating-linear-gradient(115deg, #fff2 0 3px, transparent 3px 6px),
+    color-mix(in srgb, var(--accent) 32%, var(--note));
+  --serif: Georgia, 'Songti SC', 'Noto Serif CJK SC', SimSun, serif;
+  --ruled: repeating-linear-gradient(transparent 0 29px, var(--rule) 29px 30px);
+  & #shell,
+  & #gate {
+    background: var(--ruled), var(--sheet);
+  }
+  & .welcome,
+  & dialog {
+    background: var(--note);
+    border-radius: 6px;
+  }
+  & .brand,
+  & h1,
+  & h2,
+  & h3 {
+    font-family: var(--serif);
+    letter-spacing: 0.02em;
+  }
+  & #rail {
+    background: var(--note);
+    border: none;
+    box-shadow: 3px 0 10px #442c1810;
+    padding-right: 28px;
+  }
+  & #rail::after {
+    content: '';
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: 18px;
+    pointer-events: none;
+    background:
+      repeating-linear-gradient(transparent 0 13px, var(--binding) 13px 17px, transparent 17px 30px)
+        right top / 12px 100% no-repeat,
+      radial-gradient(circle at 6px 15px, var(--sub) 3px, transparent 4px) 0 0 / 18px 30px;
+  }
+  & #tabs::before {
+    border-radius: 0;
+    background: var(--tint-edge);
+    clip-path: polygon(0 8%, 100% 1%, 94% 50%, 100% 95%, 0 100%);
+  }
+  & #tabs button {
+    font-weight: 600;
+  }
+  & .tag,
+  & .primary,
+  & .soft,
+  & .fileicon,
+  & .thumb,
+  & .job,
+  & #search {
+    border-radius: 4px;
+  }
+  & .rule {
+    border-top: 1px dashed var(--binding);
+  }
+  & header {
+    background: var(--note);
+    border-bottom: 1px solid var(--binding);
+  }
+  & #search {
+    background: transparent;
+    border-bottom: 1px solid var(--binding);
+  }
+  & .date {
+    font-family: var(--serif);
+    font-weight: 700;
+    padding: 2px 17px;
+    color: var(--accent);
+    border: 3px double currentColor;
+    border-radius: 4px;
+    rotate: -2deg;
+    margin-bottom: 26px;
+    background: var(--sheet);
+  }
+  & .post {
+    position: relative;
+    padding: 17px 17px 8px;
+    border-radius: 2px 2px 12px 2px;
+    background: var(--note);
+    box-shadow:
+      0 1px 1px #402a171a,
+      1px 4px 9px #402a1712;
+    margin: 7px 0 25px;
+    border: 1px solid var(--rule);
+    min-width: min(202px, 88%);
+  }
+  & .mine {
+    background: color-mix(in srgb, var(--accent) 11%, var(--note));
+  }
+  & .post::before {
+    content: '';
+    position: absolute;
+    left: 19px;
+    top: -8px;
+    width: 62px;
+    height: 14px;
+    background: var(--tape);
+    clip-path: polygon(0 0, 100% 0, 97% 32%, 100% 60%, 97% 100%, 0 100%, 3% 60%, 0 35%, 3% 15%);
+    rotate: -5deg;
+    opacity: 0.9;
+  }
+  & .mine::before {
+    left: auto;
+    right: 19px;
+    rotate: 5deg;
+  }
+  & .meta {
+    width: 100%;
+    margin: 0 0 7px;
+    padding-bottom: 7px;
+    border-bottom: 1px dashed var(--binding);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  & .meta time {
+    font:
+      12px ui-monospace,
+      monospace;
+  }
+  & .post .bubble {
+    border: none;
+    background: transparent;
+    box-shadow: none;
+    border-radius: 0;
+    color: var(--text);
+    padding: 0;
+  }
+  & .bubble:not(.file) {
+    line-height: 1.85;
+  }
+  & .post:has(.file) {
+    max-width: min(82%, 384px);
+  }
+  & .filecard {
+    padding: 4px 0;
+  }
+  & .actions {
+    margin: 7px -5px 0;
+  }
+  & .thumb {
+    border: 4px solid var(--surface);
+    box-shadow: 0 1px 5px #27180c22;
+  }
+  & .composer {
+    border-radius: 5px;
+    border-color: var(--binding);
+    box-shadow:
+      2px 3px var(--note),
+      3px 4px var(--binding);
+    background: var(--note);
+  }
+  & .composer:focus-within {
+    border-color: var(--accent);
+  }
+  & .tools {
+    border-right: 1px dashed var(--binding);
+  }
+  & #send {
+    border-radius: 4px;
+  }
+  & #dock {
+    background: linear-gradient(transparent, var(--sheet) 46%);
+  }
+  @media (min-width: 741px) {
+    & #rail {
+      position: relative;
+    }
+    & #scroll {
+      background: linear-gradient(#cc545c42, #cc545c42) 21px 0 / 1px 100% no-repeat;
+    }
+    & .lane {
+      width: calc(100% - 72px);
+    }
+  }
+  @media (max-width: 740px) {
+    & .post {
+      padding: 15px 12px 6px;
+    }
+    & .post:has(.file) {
+      max-width: min(91%, 376px);
+    }
+    & .welcome {
+      border-radius: 0;
+    }
+  }
+}
+
+/* 紧凑 — single-column log with aligned metadata and inline actions. */
+:root[data-layout='compact'] {
+  & #shell {
+    background: var(--surface);
+  }
+  & #rail {
+    padding: 17px 10px;
+    background: var(--bg);
+  }
+  & aside .brand {
+    font-size: 18px;
+    margin: 0 6px 23px;
+  }
+  & .brand img {
+    width: 28px;
+    height: 28px;
+  }
+  & #tabs button,
+  & .bottom button,
+  & #invite {
+    padding: 8px 10px;
+    gap: 9px;
+    font-size: 13px;
+  }
+  & #tabs::before {
+    border-left: 3px solid var(--accent);
+    border-radius: 3px;
+  }
+  & .rule {
+    margin: 16px 6px;
+  }
+  & .label {
+    padding: 0 6px 5px;
+  }
+  & #roster .device {
+    padding: 7px 4px;
+    gap: 5px;
+    font-size: 12px;
+  }
+  & .tag {
+    padding: 1px 4px;
+    font-size: 10px;
+  }
+  & .meter {
+    margin: 8px 6px;
+  }
+  & header {
+    padding: 8px 16px;
+    min-height: 55px;
+    gap: 10px;
+  }
+  & .headline h2 {
+    font-size: 17px;
+  }
+  & #search {
+    border-radius: 6px;
+    padding-block: 6px;
+  }
+  & .lane {
+    width: calc(100% - 36px);
+    max-width: 1220px;
+  }
+  & #feed {
+    padding-block: 7px 14px;
+  }
+  & .date {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 0;
+    margin: 0;
+    font-weight: 600;
+    color: var(--accent);
+  }
+  & .date::after {
+    content: '';
+    flex: 1;
+    border-bottom: 1px solid var(--tint-edge);
+  }
+  & .post {
+    align-self: stretch;
+    max-width: 100%;
+    display: grid;
+    grid-template-columns: minmax(112px, 16%) minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 6px 16px;
+    margin: 0;
+    padding: 10px 6px;
+    border-bottom: 1px solid var(--line);
+  }
+  & .post:hover,
+  & .post:focus-within {
+    background: var(--bg);
+  }
+  & .meta {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+    margin: 0;
+    gap: 0 4px;
+    padding-top: 2px;
+  }
+  & .mine .meta {
+    color: var(--accent);
+    font-weight: 600;
+  }
+  & .meta time {
+    grid-column: 2;
+    font-size: 11px;
+    font-weight: 400;
+  }
+  & .post .bubble {
+    background: none;
+    color: var(--text);
+    box-shadow: none;
+    border: none;
+    padding: 2px 0;
+    font-size: 14px;
+    width: 100%;
+    min-width: 0;
+  }
+  & .post .file {
+    display: flex;
+    gap: 9px;
+    align-items: center;
+  }
+  & .filecard {
+    min-width: 0;
+    flex: 1;
+    padding: 0;
+    gap: 8px;
+  }
+  & .fileicon {
+    padding: 7px;
+    border-radius: 6px;
+  }
+  & .thumb {
+    width: 58px;
+    height: 43px;
+    border-radius: 5px;
+    object-fit: cover;
+  }
+  & .file:has(.thumb) .fileicon {
+    display: none;
+  }
+  & .filename small {
+    display: block;
+    line-height: 1.45;
+  }
+  & .actions {
+    margin: 0;
+    align-self: center;
+    justify-self: end;
+  }
+  & .action {
+    padding: 6px;
+  }
+  & #dock {
+    padding: 8px 0 max(9px, env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line);
+  }
+  & .composer {
+    box-shadow: none;
+    padding: 3px 5px;
+    gap: 9px;
+    border-radius: 8px;
+  }
+  & #send {
+    border-radius: 6px;
+    height: 37px;
+    margin-bottom: 2px;
+  }
+  & .tip {
+    display: none;
+  }
+  & .job {
+    padding: 6px 10px;
+    border-radius: 5px;
+  }
+  & dialog,
+  & .welcome {
+    border-radius: 9px;
+  }
+  @media (min-width: 741px) {
+    & #shell {
+      grid-template-columns: 200px minmax(0, 1fr);
+    }
+  }
+  @media (max-width: 900px) {
+    & .post {
+      grid-template-columns: minmax(0, 1fr) auto;
+      padding: 6px 0 9px;
+      gap: 2px;
+    }
+    & .meta {
+      display: flex;
+      gap: 5px;
+      align-self: center;
+      min-width: 0;
+    }
+    & .actions {
+      grid-column: 2;
+      grid-row: 1;
+    }
+    & .post .bubble {
+      grid-column: 1 / -1;
+      grid-row: 2;
+    }
+  }
+  @media (max-width: 740px) {
+    & .lane {
+      width: calc(100% - 24px);
+    }
+    & header {
+      padding: 6px 8px;
+      gap: 6px;
+    }
+    & .composer {
+      gap: 5px;
+    }
+    & .actions {
+      gap: 0;
+    }
+    & .action {
+      padding: 8px;
+    }
+    & .welcome {
+      border-radius: 0;
+    }
+  }
+}
