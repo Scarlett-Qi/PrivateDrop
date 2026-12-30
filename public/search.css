@@ -1,0 +1,216 @@
+/* Keep the filter control accessible when the PIN button is visible. */
+#search {
+  min-width: 0;
+  padding-inline-end: 5px;
+  gap: 6px;
+}
+#filters {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  margin-block: -7px;
+  border-radius: 8px;
+  color: var(--sub);
+}
+#filters:hover,
+#filters.active {
+  color: var(--accent);
+  background: var(--surface);
+}
+#filters.active {
+  box-shadow: inset 0 0 0 1px var(--tint-edge);
+}
+#search #filters svg {
+  width: 19px;
+  height: 19px;
+}
+#results {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px clamp(12px, 3vw, 32px);
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--sub);
+  white-space: nowrap;
+}
+#results button {
+  color: var(--accent);
+  font-weight: 600;
+  padding-block: 6px;
+}
+#clearSearch {
+  margin-left: auto;
+}
+#results #criteria {
+  display: block;
+  background: var(--tint);
+  padding: 5px 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  border-radius: 18px;
+}
+[data-layout='float'] #results {
+  border: 0;
+  border-radius: 18px;
+  margin: 8px 9px 0;
+  padding-inline: 14px;
+}
+[data-layout='journal'] #results {
+  background: var(--note);
+}
+dialog:has(#filterForm) {
+  width: min(465px, calc(100vw - 24px));
+}
+#filterForm,
+#filterForm > label {
+  display: grid;
+  gap: 17px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+#filterForm > label,
+#filterForm legend {
+  font-weight: 600;
+  font-size: 14px;
+  gap: 7px;
+}
+#filterForm input,
+#filterForm select {
+  padding: 9px 10px;
+  font-size: 14px;
+  font-weight: 400;
+  height: 42px;
+}
+#filterForm fieldset,
+#filterForm legend {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+}
+#filterForm legend {
+  margin-bottom: 8px;
+}
+.type-choices,
+.periods,
+.dates,
+.filter-footer {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.type-choices label,
+.periods button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: var(--sub);
+  font-size: 13px;
+  position: relative;
+  border-radius: 10px;
+  cursor: pointer;
+  padding: 6px 0;
+  min-width: 0;
+}
+.type-choices label {
+  flex-direction: column;
+  border: 1px solid var(--line);
+  padding: 10px 0 7px;
+}
+.type-choices label:hover,
+.periods button:hover {
+  background: var(--muted);
+}
+.type-choices label:has(:checked),
+.periods button[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--accent);
+  font-weight: 600;
+  border-color: var(--accent);
+}
+.type-choices label:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+#filterForm input[type='radio'] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  margin: 0;
+  height: 100%;
+  cursor: pointer;
+}
+.periods {
+  gap: 2px;
+  margin-bottom: 9px;
+}
+.dates {
+  color: var(--sub);
+  font-size: 13px;
+}
+#filterForm .dates input {
+  flex: 1;
+  color: var(--text);
+}
+#filterForm small {
+  display: block;
+  font-weight: 400;
+  color: var(--sub);
+  font-size: 12px;
+  margin-top: 7px;
+}
+.filter-footer {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  gap: 12px;
+}
+.filter-footer .primary {
+  flex: 1;
+}
+.filter-footer .soft {
+  padding-inline: 24px;
+}
+@media (max-width: 740px) {
+  #results {
+    gap: 6px;
+    font-size: 12px;
+  }
+  #search {
+    gap: 4px;
+  }
+}
+@media (max-width: 480px) {
+  #search > i {
+    display: none;
+  }
+  #search {
+    gap: 0;
+    padding-inline: 8px 3px;
+  }
+  #filterForm .dates input {
+    padding: 5px;
+    font-size: 12px;
+  }
+  .type-choices {
+    gap: 5px;
+  }
+}
+@media (max-width: 365px) {
+  dialog:has(#filterForm) {
+    padding: 19px 14px;
+  }
+  #filterForm .dates input {
+    padding: 3px;
+  }
+  .periods button {
+    font-size: 12px;
+  }
+  .filter-footer .soft {
+    padding-inline: 16px;
+  }
+}

@@ -269,15 +269,18 @@ export async function chunkData(local, m, key, i, signal, io) {
   }
 }
 // Classification never grants permission to preview an untrusted MIME type.
-export function isVisual(file) {
-  return (
-    file.visual === true ||
-    /^(image|video)\//i.test(file.type) ||
-    /\.(?:jpeg|jpg|png|gif|bmp|webp|heic|heif|avif|tiff?|svg|jxl|dng|raw|mp4|mov|webm|avi|mkv|m4v|mpg|mpeg|m2ts|3gp|wmv|flv|ogv|vob)$/i.test(
-      file.name,
-    )
-  );
+export function attachmentKind(file) {
+  if (/^video\//i.test(file.type)) return 'video';
+  if (/^image\//i.test(file.type)) return 'image';
+  if (['image', 'video'].includes(file.mediaKind)) return file.mediaKind;
+  if (/\.(mp4|mov|webm|avi|mkv|m4v|mpg|mpeg|m2ts|3gp|wmv|flv|ogv|vob)$/i.test(file.name))
+    return 'video';
+  if (/\.(jpeg|jpg|png|gif|bmp|webp|heic|heif|avif|tiff?|svg|jxl|dng|raw)$/i.test(file.name))
+    return 'image';
+  // Some older encrypted descriptors only distinguish visual media from documents.
+  return file.visual === true ? 'media' : 'file';
 }
+export const isVisual = (file) => attachmentKind(file) !== 'file';
 export function previewType(type) {
   return /^(image\/(jpeg|webp|png|gif|avif|bmp)|video\/(webm|mp4|ogg|quicktime))$/.test(type)
     ? type

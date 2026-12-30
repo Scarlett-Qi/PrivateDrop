@@ -11,6 +11,7 @@
     <script src="/appearance.js"></script>
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/layouts.css" />
+    <link rel="stylesheet" href="/search.css" />
     <script type="module" src="/app.js"></script>
   </head>
   <body>
@@ -66,15 +67,25 @@
             aria-label="立即锁定"
             title="立即锁定"
           ></button>
-          <label id="search"
-            ><i data-icon="search"></i
-            ><input
+          <div id="search" role="search">
+            <i data-icon="search"></i>
+            <input
+              id="query"
               type="search"
-              aria-label="搜索已加载的消息"
+              aria-label="搜索消息或文件名"
+              spellcheck="false"
               placeholder="搜索消息"
               autocomplete="off"
               maxlength="100"
-          /></label>
+            />
+            <button
+              id="filters"
+              aria-haspopup="dialog"
+              aria-label="筛选消息"
+              title="按日期、类型或发送设备筛选"
+              data-icon="filter"
+            ></button>
+          </div>
           <button
             class="icon"
             id="info"
@@ -83,6 +94,12 @@
             data-icon="devices"
           ></button>
         </header>
+        <div id="results" hidden>
+          <span id="hitCount" role="status"></span>
+          <button id="retrySearch" hidden>重试</button>
+          <button id="criteria" hidden aria-haspopup="dialog"></button>
+          <button id="clearSearch">清空搜索</button>
+        </div>
         <button id="transferBar" hidden aria-live="polite"></button>
         <div id="scroll">
           <div class="lane" id="feed" aria-live="polite"></div>

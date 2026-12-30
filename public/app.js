@@ -14,7 +14,7 @@ import {
   readMessage,
   formatSize,
   previewType,
-  isVisual,
+  attachmentKind,
   aes,
   seal,
   partLabel,
@@ -24,6 +24,8 @@ import {
   b64,
   digest,
 } from './core.js';
+import { findMessages } from './search.js';
+import { openFilters, showResults, updateSenders } from './search-panel.js';
 import { network, modes, labels } from './network.js';
 import { acceptTransfer, finishTransfer } from './transfer.js';
 import { stageCredential, openCredential, protect, unlock } from './lock.js';
@@ -1012,7 +1014,7 @@ function switchTab(i) {
   const changed = i !== tab;
   tab = i;
   $('title').textContent = uiNames[i];
-  $('search').querySelector('input').value = '';
+  resetSearch();
   rail(false);
   tabs.style.setProperty('--tab', i);
   [...tabs.children].forEach((b, j) => {
@@ -1065,7 +1067,11 @@ async function sync(force = false) {
     const s = await req('state?r=' + (force ? '' : lastRev));
     status(false);
     routes.observe(s.routes);
-    if (s.same) return;
+    if (s.same) {
+      // A filter can open while the periodic state request is in flight.
+      if (hasMore && needsHistory() && !searchFailed) rerun = true;
+      return;
+    }
     const newRoster = !state || !ring || state.v !== s.v;
     const newProfiles = newRoster || JSON.stringify(s.profiles) !== JSON.stringify(state.profiles);
     if (newRoster) {
@@ -1095,17 +1101,23 @@ async function sync(force = false) {
     handleTransferStatus(priorTransfer, s.transfer);
     $('usage').textContent = formatSize(s.usage) + ' / ' + formatSize(s.quota);
     $('capacity').value = (s.usage / s.quota) * 100;
-    let list = [];
+    // Fetch encrypted records in pages. Search criteria stay on this device.
+    const fresh = [];
+    let more;
     do {
-      const page = await req('list' + (list.length ? '?before=' + list.at(-1).seq : ''));
-      list.push(...page);
-      hasMore = page.length === 40;
-    } while ((list.length < loaded || tab === 1) && hasMore);
-    const fresh = await decodeRows(list);
+      const page = await req('list' + (fresh.length ? '?before=' + fresh.at(-1).seq : ''));
+      if (leaving) return;
+      fresh.push(...(await decodeRows(page)));
+      more = page.length === 40;
+    } while (!leaving && more && (fresh.length < loaded || tab === 1 || needsHistory()));
+    if (leaving) return;
+    hasMore = more;
+    searchFailed = false;
     const diff =
       all.length !== fresh.length ||
       fresh.some((m, i) => all[i].id !== m.id || all[i].star !== m.star || all[i].box !== m.box);
     all = fresh;
+    if ($('filterSender')) updateSenders(senderOptions(), hasMore);
     lastRev = s.r;
     if (diff || force || newProfiles) render(descend && (force || s.latest !== previous));
     if (descend && previous != null && s.latest > previous) {
@@ -1126,6 +1138,7 @@ async function sync(force = false) {
         j.stop = true;
         j.controller?.abort();
       }
+      resetSearch();
       $('shell').hidden = true;
       $('feed').replaceChildren();
       $('roster').replaceChildren();
@@ -1141,6 +1154,11 @@ async function sync(force = false) {
       return;
     }
     status(true);
+    if (!leaving && hasMore && needsHistory()) {
+      searchFailed = true;
+      if ($('senderHint')) $('senderHint').textContent = '设备列表不完整，请检查连接后重试。';
+      render();
+    }
     if (force || !state || e.name === 'OperationError') throw e;
   } finally {
     polling = false;
@@ -1311,22 +1329,97 @@ function card(m) {
     '</div></article>'
   );
 }
+let filters = {},
+  searchFailed = false,
+  resultLimit = 40;
+const searching = () =>
+  !!($('query').value.trim() || filters.type || filters.sender || filters.from || filters.to);
+const needsHistory = () => searching() || (dialog.open && !!$('filterForm'));
+function resetSearch() {
+  filters = {};
+  $('query').value = '';
+  $('filters').classList.remove('active');
+  $('results').hidden = true;
+  $('criteria').textContent = '';
+  $('criteria').removeAttribute('title');
+  resultLimit = 40;
+}
+function senderOptions() {
+  const names = new Map(),
+    counts = new Map();
+  const self = profileId(state, me.id);
+  for (const id of Object.keys(ring.names)) {
+    names.set(profileId(state, id), displayDevice(id).name);
+  }
+  for (const m of all) {
+    const id = profileId(state, m.author);
+    if (!m.data.bad && !names.has(id))
+      names.set(id, displayDevice(m.author, m.data.name).name || '原发送设备');
+  }
+  for (const name of names.values()) counts.set(name, (counts.get(name) || 0) + 1);
+  for (const [id, name] of names) {
+    const suffix = counts.get(name) > 1 ? ' · ' + id.slice(0, 6) : '';
+    names.set(id, name + suffix + (id === self ? '（本机）' : ''));
+  }
+  return names;
+}
+function completeHistory() {
+  if (!hasMore || !needsHistory()) return;
+  searchFailed = false;
+  if (!polling) safe(() => sync(true))();
+}
+function runSearch() {
+  resultLimit = 40;
+  if (!searching()) $('filters').classList.remove('active');
+  completeHistory();
+  render(true);
+}
+function editFilters() {
+  openFilters({
+    modal,
+    close,
+    tab,
+    title: uiNames[tab],
+    filters: { ...filters, query: $('query').value },
+    senders: senderOptions(),
+    partial: hasMore,
+    apply({ query, ...next }) {
+      $('query').value = query;
+      filters = next;
+      runSearch();
+    },
+  });
+  completeHistory();
+}
+click('filters', editFilters);
+click('criteria', editFilters);
+click('clearSearch', () => {
+  resetSearch();
+  render(true);
+});
+click('retrySearch', runSearch);
+$('query').oninput = runSearch;
+
 function render(bottom = false) {
-  const query = $('search').querySelector('input').value.trim().toLowerCase();
-  const matches = all
-    .filter(
-      ({ data, star }) =>
-        (tab === 0 ||
-          (tab === 1 && star) ||
-          (tab === 2 && data.file && isVisual(data.file)) ||
-          (tab === 3 && data.file && !isVisual(data.file))) &&
-        (!query ||
-          String(data.text || data.file?.name || '')
-            .toLowerCase()
-            .includes(query)),
-    )
-    .reverse();
-  let html = hasMore ? '<button id="older" class="link">加载更早的消息</button>' : '',
+  const active = searching();
+  const rows = active || tab === 1 ? all : all.slice(0, loaded);
+  const hits = findMessages(rows, state, tab, { ...filters, query: $('query').value });
+  const matches = (active ? hits.slice(0, resultLimit) : hits).reverse();
+  $('results').hidden = !active;
+  if (active)
+    showResults(
+      filters,
+      filters.sender ? senderOptions() : null,
+      hits.length,
+      hasMore,
+      searchFailed,
+    );
+  const older = active ? hits.length > resultLimit : hasMore || rows.length < all.length;
+  let html = older
+      ? '<button id="older" class="link">' +
+        (active ? '显示更早的结果' : '加载更早的消息') +
+        '</button>'
+      : '',
     day = '';
   for (const m of matches) {
     const d = new Date(m.time),
@@ -1341,18 +1434,31 @@ function render(bottom = false) {
     html += card(m);
   }
   if (!matches.length) {
-    const first = !all.length && !tab && !query;
+    const first = !all.length && !tab && !active;
+    const incomplete = active && hasMore;
     html +=
       '<div class="empty"><img src="/flight.svg" alt=""><h2>' +
-      (first ? '把第一条消息发给自己' : query ? '没有匹配的消息' : '这里还没有内容') +
+      (first
+        ? '把第一条消息发给自己'
+        : incomplete
+          ? searchFailed
+            ? '搜索未完成'
+            : '正在查找更早的消息…'
+          : active
+            ? '没有匹配的消息'
+            : '这里还没有内容') +
       '</h2><p>' +
       (first
         ? '在下方输入文字，或选择一张照片。已配对的设备都可以看到你发来的内容。'
-        : query
-          ? '试试其他关键词，或加载更早的消息。'
-          : tab === 3
-            ? '文档、压缩包等会显示在这里。照片和视频请到「图片与视频」查看。'
-            : '发送后，你可以在这里查看相关内容。') +
+        : incomplete
+          ? searchFailed
+            ? '请检查网络连接，然后重试。'
+            : '正在本机解密并筛选历史记录。'
+          : active
+            ? '试试其他关键词，或调整筛选条件。'
+            : tab === 3
+              ? '文档、压缩包等会显示在这里。照片和视频请到「图片与视频」查看。'
+              : '发送后，你可以在这里查看相关内容。') +
       '</p>' +
       (first && ring?.members && Object.keys(ring.names).length === 1
         ? '<button id="emptyPair" class="soft">' + icon('plus') + '配对另一台设备</button>'
@@ -1364,8 +1470,14 @@ function render(bottom = false) {
   if ($('older'))
     click('older', async () => {
       const h = $('scroll').scrollHeight;
-      loaded += 40;
-      await sync(true);
+      if (active) {
+        resultLimit += 40;
+        render();
+      } else {
+        loaded += 40;
+        if (all.length >= loaded || !hasMore) render();
+        else await sync(true);
+      }
       $('scroll').scrollTop = Math.max(0, $('scroll').scrollHeight - h);
     });
   if (bottom) {
@@ -1381,7 +1493,6 @@ function render(bottom = false) {
       );
   }
 }
-$('search').querySelector('input').oninput = () => render(true);
 
 async function smallBlob(m, update) {
   if (m.size > 96 * 1024 * 1024)
@@ -1633,7 +1744,7 @@ const rowFor = (id, size) => ({ id, size, author: me.id, v: state.v });
 async function deliver(m, content) {
   const box = await writeMessage(ring, m, { ...content, name: displayDevice(me.id).name });
   await post('send', { id: m.id, v: m.v, size: m.size, box });
-  if (tab || $('search').querySelector('input').value) switchTab(0);
+  if (tab || searching() || $('query').value) switchTab(0);
   await sync(true);
 }
 async function clearResume(id) {
@@ -1779,12 +1890,13 @@ async function upload(j) {
   const name = file.name
     .replace(/[\u0000-\u001f\u007f\\/\u202a-\u202e\u2066-\u2069]/g, '_')
     .slice(0, 240);
+  const mediaKind = attachmentKind(file);
   await deliver(meta, {
     file: {
       key: j.raw,
       name: name || 'file',
       type: previewType(file.type),
-      ...(isVisual(file) ? { visual: true } : {}),
+      ...(mediaKind !== 'file' ? { visual: true, mediaKind } : {}),
     },
   });
   await clearResume(j.id);
