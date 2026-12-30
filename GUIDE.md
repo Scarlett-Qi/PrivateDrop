@@ -31,7 +31,7 @@ curl -fsS http://127.0.0.1:18790/healthz
 Git 仓库中不含镜像。如果另有包含镜像的离线部署包，可以改用以下命令。
 
 ```bash
-unzip PrivateDrop-0.5.2.zip
+unzip PrivateDrop-0.5.3.zip
 cd PrivateDrop
 sh install.sh
 docker compose ps
@@ -51,7 +51,7 @@ curl -fsS http://127.0.0.1:18790/healthz
 | 标签 | 适用场景 |
 | --- | --- |
 | `ghcr.io/scarlett-qi/privatedrop:latest` | 手动重新拉取时更新到最新稳定版 |
-| `ghcr.io/scarlett-qi/privatedrop:0.5.2` | 固定在指定版本，升级时手动修改版本号 |
+| `ghcr.io/scarlett-qi/privatedrop:0.5.3` | 固定在指定版本，升级时手动修改版本号 |
 
 **新建 Stack**　进入 **Stacks → Add stack → Web editor**，粘贴 [compose.ghcr.yaml](compose.ghcr.yaml) 并部署。默认入口只允许宿主机访问。容器健康后，在 Console 选 `/bin/sh`，执行 `cat /data/setup-code`，再按[访问配置](#https-与-cloudflare-tunnel)设置 HTTPS。
 
@@ -72,7 +72,7 @@ curl -fsS http://127.0.0.1:18790/healthz
 
 无法连接 GHCR 时，可选择以下方式准备本地镜像。
 
-- **从源码构建**　按照上面的步骤克隆仓库并进入目录，执行 `docker build -t privatedrop:0.5.2 .`。用 Portainer 部署时跳过 `sh install.sh`。
+- **从源码构建**　按照上面的步骤克隆仓库并进入目录，执行 `docker build -t privatedrop:0.5.3 .`。用 Portainer 部署时跳过 `sh install.sh`。
 - **导入本地镜像**　如有离线包，在 **Images → Import** 导入对应架构的镜像。也可在 x86_64 主机运行 `docker load -i privatedrop-amd64.tar.gz`。不要把 amd64 镜像直接部署到 ARM64 主机。
 
 1. 在 **Images** 确认镜像标签。在 **Stacks → Add stack** 中填写 `privatedrop`。
@@ -81,7 +81,7 @@ curl -fsS http://127.0.0.1:18790/healthz
 
 ### 继续使用 ARM64 离线包升级
 
-如果另有 ARM64 离线镜像和软路由 Stack，在 Images → Import 上传 `privatedrop-0.5.2-arm64.tar.gz`。打开原有 Stack 的 Editor，将 app 服务的镜像改为 `privatedrop:0.5.2-arm64`，保留 `platform: linux/arm64`、`pull_policy: never`、原来的设备地址、端口、启动命令及数据卷。点 Update the stack，关闭重新拉取镜像。如果使用 Lucky 与 Tunnel 双入口，请保留原来的 18790 和 18791 两条映射及完整启动命令，只改镜像标签。容器健康后刷新各端页面。不要把这个 Stack 替换成默认的仅本机配置。
+如果另有 ARM64 离线镜像和软路由 Stack，在 Images → Import 上传 `privatedrop-0.5.3-arm64.tar.gz`。打开原有 Stack 的 Editor，将 app 服务的镜像改为 `privatedrop:0.5.3-arm64`，保留 `platform: linux/arm64`、`pull_policy: never`、原来的设备地址、端口、启动命令及数据卷。点 Update the stack，关闭重新拉取镜像。如果使用 Lucky 与 Tunnel 双入口，请保留原来的 18790 和 18791 两条映射及完整启动命令，只改镜像标签。容器健康后刷新各端页面。不要把这个 Stack 替换成默认的仅本机配置。
 
 ## HTTPS 与 Cloudflare Tunnel
 
@@ -117,7 +117,7 @@ docker compose -f compose.yaml -f tunnel.example.yaml up -d
 
 ## 附件智能选路
 
-0.5.2 保留原来的登录网址和配对身份。**已有部署可以只更新镜像**，未配置专用入口时显示「主站」。如需自动分流，可使用下方的三入口配置。
+0.5.3 保留原来的登录网址和配对身份。**已有部署可以只更新镜像**，未配置专用入口时显示「主站」。如需自动分流，可使用下方的三入口配置。
 
 ### 在浏览器中使用
 
@@ -138,12 +138,12 @@ docker compose -f compose.yaml -f tunnel.example.yaml up -d
 
 [compose.routes.yaml](compose.routes.yaml) 适用于 Linux Docker Standalone，软路由运行 cloudflared，服务器上的 Lucky 使用 host 网络。先备份原 Stack 和数据卷。保留 Stack 名和原 `/data` 挂载，核对自定义环境变量、容量、保留期限及任何自定义启动命令。此模板的转发命令与旧版不同，不能只在旧模板里新增一个端口。
 
-在 Portainer 的 Stack 环境变量中设置以下四项，示例地址请换成实际值。
+**从 0.5.2 三入口模板迁移**　只更新镜像不会改变原来的回源链路。新版模板将 18790 改为仅本机监听，原软路由不能再直接连这个端口。先准备下方的专用 HTTPS 规则和证书，在维护窗口同时更新 Stack 的端口、完整转发命令和 Tunnel 上游。只修改其中一处可能导致外网中断。保持原数据卷和浏览器域名。原来的 SERVER_IP 和 ROUTER_IP 不再由容器使用，来源限制移到服务器防火墙和 HTTPS 入口。
+
+在 Portainer 的 Stack 环境变量中设置以下两项，示例地址请换成实际值。
 
 | 变量 | 示例 | 用途 |
 | --- | --- | --- |
-| `SERVER_IP` | `192.0.2.10` | Ubuntu 服务器局域网 IPv4 |
-| `ROUTER_IP` | `192.0.2.1` | 软路由连接服务器时使用的源 IPv4 |
 | `APP_ORIGIN` | `https://drop.example.com` | 浏览器一直使用的主站 |
 | `DIRECT_ORIGIN` | `https://drop6.example.com:10443` | 只供附件传输的独立 IPv6 域名 |
 
@@ -151,11 +151,14 @@ docker compose -f compose.yaml -f tunnel.example.yaml up -d
 
 | 入口 | 上游 | 允许的功能 |
 | --- | --- | --- |
-| 原有 Cloudflare Tunnel | `http://服务器局域网IPv4:18790` | 完整主站，仅接收指定软路由的连接 |
+| 软路由 Cloudflare Tunnel | `https://192.0.2.10:18443` | 指向下方服务器内网专用 HTTPS 入口 |
+| Lucky 专用回源 HTTPS，例如 18443 | `http://127.0.0.1:18790` | 完整主站，仅允许软路由来源 |
 | Lucky 内网 HTTPS，主域名 443 | `http://127.0.0.1:18791` | 完整主站，限可信内网访问 |
 | Lucky 公网 IPv6 HTTPS，直连域名 10443 | `http://127.0.0.1:18792` | 仅探测和带短期授权的加密分块 |
 
-1. 保留主域名的公网 Tunnel 和局域网 DNS 覆写。两个入口使用同一个主域名。应用部署后刷新各端，继续使用原网址。
+专用回源只监听服务器内网地址，防火墙仅允许软路由的内网 IP，拒绝其他来源及未匹配域名。在 cloudflared 将 Origin Server Name 和 HTTP Host Header 设为证书覆盖的主域名。保持证书校验开启（`noTLSVerify: false`），私有证书需配置受信的 CA。上游使用服务器内网地址，避免绕回公网。不要将回源转到 18791，否则应用会识别为 LAN。若连接器和应用在同一宿主机并使用主机网络，可直接连接 `http://127.0.0.1:18790` 并省去专用 HTTPS 入口。
+
+1. 保留主域名的公网 Tunnel、Access 和局域网 DNS 覆写。应用部署后刷新各端，继续使用原网址。确认外网显示 Tunnel，内网显示局域网，非软路由来源无法访问专用入口。确保三个本机端口都不能从其他机器连接。
 2. 在 Lucky 新增 IPv6 HTTPS 规则，选择覆盖直连域名的可信证书，严格匹配该域名，默认拒绝未匹配请求。**只转发至 18792**。保留 Origin、Authorization、OPTIONS、GET、PUT 及服务端的 CORS 响应头，允许单次请求至少 5 MiB。不记录授权头、Cookie 或请求体。
 3. 公网入口绕过 Cloudflare Access，建议配置限速。只在软路由和服务器防火墙中允许所需的 IPv6 TCP 端口。不对公网开放 18790、18791、18792 或管理界面。不能限制公网入口时，请继续使用原 Stack。
 4. 在手机移动网络下点「重新检测」，尝试上传和下载测试文件。关闭 IPv6 入口后检查同一文件能否经 Tunnel 下载。回到家庭 Wi-Fi 后应看到「局域网」。如果同一域名受系统代理或加密 DNS 影响，先核对实际 DNS 和代理规则。
@@ -166,7 +169,7 @@ docker compose -f compose.yaml -f tunnel.example.yaml up -d
 curl -6 --noproxy '*' -fsS -H 'Origin: https://drop.example.com' https://drop6.example.com:10443/probe
 ```
 
-高级配置中，`MAIN_ROUTE` 默认是 `origin`，可显式标为 `tunnel` 或 `lan`。`LAN_PORT` 启用仅监听容器回环的内网入口。配置 `DIRECT_ORIGIN` 和 `APP_ORIGIN` 后开启专用监听，默认地址为 `127.0.0.1:8790`。示例中的 TCP 转发只允许软路由或 Docker 网桥网关连接。若 Docker 网络拓扑不同，请先验证来源限制。删除直连配置时一并撤下对应代理、映射及防火墙放行规则。
+高级配置中，`MAIN_ROUTE` 默认是 `origin`，可显式标为 `tunnel` 或 `lan`。`LAN_PORT` 启用仅监听容器回环的内网入口。配置 `DIRECT_ORIGIN` 和 `APP_ORIGIN` 后开启专用监听，默认地址为 `127.0.0.1:8790`。示例中的 TCP 转发只允许 Docker 网桥网关连接。若 Docker 网络拓扑不同，请先验证来源限制。删除直连配置时一并撤下对应代理、映射及防火墙放行规则。
 
 ## 初始化与配对
 
@@ -216,6 +219,8 @@ curl -6 --noproxy '*' -fsS -H 'Origin: https://drop.example.com' https://drop6.e
 
 ### 搜索和筛选
 
+打开筛选不会主动拉取早期消息。发送设备列表先显示当前成员和已加载消息中的历史设备，点击「查找更早的发送设备」可补齐。标有「历史设备」的身份不在当前授权名单中。
+
 在「我的传输」顶部输入文字或文件名，点搜索框右侧的筛选图标，可以组合条件。例如选「视频」、发送设备「随身手机」和「近 7 天」，再输入「骑行」，就能找到这台手机最近一周发来的、文件名含「骑行」的视频。
 
 | 条件 | 用法 |
@@ -257,6 +262,8 @@ curl -6 --noproxy '*' -fsS -H 'Origin: https://drop.example.com' https://drop6.e
 
 ## 容量、升级与备份
 
+主站 `/healthz` 用来检查服务存活。`/readyz` 检查磁盘余量、文件和数据库写入及清理失败状态，正常返回 200，异常返回 503。建议在宿主机本地监测。默认预留 64 MiB，可用环境变量 `MIN_FREE_MIB` 调整。空间不足会暂停新写入并返回 507，释放空间后可以继续。移除设备或删除消息后，文件清理失败会保留待办并自动重试，实际空间可能延迟释放。
+
 ### 容量与保留时间
 
 编辑 compose.yaml 的 KEEP_DAYS（默认 7）和 QUOTA_GIB（默认 20），随后执行 `docker compose up -d`。配额统计已上传的文件长度、待传文件预留量和消息密文，未计入 SQLite、分块封装、日志和备份开销，请预留磁盘空间。数据在命名卷 data 中，保持 Compose 项目名不变。镜像只读，容器不需要宿主机目录或 Docker socket 权限。
@@ -265,7 +272,7 @@ curl -6 --noproxy '*' -fsS -H 'Origin: https://drop.example.com' https://drop6.e
 
 使用 GHCR 时按 [Portainer 更新步骤](#portainer)操作。以下是本地镜像的升级方法。
 
-从 0.1.0、0.2.0、0.3.x、0.4.0、0.4.1、0.4.2、0.5.0 或 0.5.1 升级时，请先备份数据卷和原有配置。保持原 Compose 项目名、数据卷名、端口、环境变量和域名。用新版安装包中的镜像或本地构建的镜像替换旧版，将原有 Compose 的镜像标签改为 `privatedrop:0.5.2`，更新原 Stack 或执行 `docker compose up -d`。启动后刷新各端所有标签页，仍使用原网址和浏览器时无需重新配对。启用应用锁前请关闭旧版本页面。完成主设备转让后，请使用 0.4.0 或更新版本。旧版无法读取转让时生成的主设备密钥包。回滚数据卷也会恢复备份时的旧设备权限和恢复码，请谨慎处理。
+从 0.1.0、0.2.0、0.3.x、0.4.0、0.4.1、0.4.2、0.5.0、0.5.1 或 0.5.2 升级时，请先备份数据卷和原有配置。保持原 Compose 项目名、数据卷名、端口、环境变量和域名。用新版安装包中的镜像或本地构建的镜像替换旧版，将原有 Compose 的镜像标签改为 `privatedrop:0.5.3`，更新原 Stack 或执行 `docker compose up -d`。启动后刷新各端所有标签页，仍使用原网址和浏览器时无需重新配对。启用应用锁前请关闭旧版本页面。完成主设备转让后，请使用 0.4.0 或更新版本。旧版无法读取转让时生成的主设备密钥包。回滚数据卷也会恢复备份时的旧设备权限和恢复码，请谨慎处理。
 
 ### 备份与恢复
 
@@ -300,6 +307,6 @@ tar -tzf privatedrop-backup.tar.gz
 
 ## 发布镜像
 
-维护者将 `package.json` 和部署配置更新到一致的版本并合入 `main` 后，推送对应的稳定版 Git 标签（格式为 `v主版本.次版本.修订号`）。[发布流程](.github/workflows/image.yml)会检查版本、运行测试并启动两种架构的容器。检查通过后发布版本标签，只有最高的稳定版本还会更新 `latest`。普通提交不会触发发布。若要补发，在 **Actions → Publish Docker image → Run workflow** 选择 `main`，输入已存在的版本标签（如 `v0.5.2`）。构建使用标签对应的源码。
+维护者将 `package.json` 和部署配置更新到一致的版本并合入 `main` 后，推送对应的稳定版 Git 标签（格式为 `v主版本.次版本.修订号`）。[发布流程](.github/workflows/image.yml)会检查版本、运行测试并启动两种架构的容器。检查通过后发布版本标签，只有最高的稳定版本还会更新 `latest`。普通提交不会触发发布。若要补发，在 **Actions → Publish Docker image → Run workflow** 选择 `main`，输入已存在的版本标签（如 `v0.5.3`）。构建使用标签对应的源码。
 
 首次发布到新账号时，请在 GitHub Packages 中单独确认镜像包的可见性，再测试匿名拉取。

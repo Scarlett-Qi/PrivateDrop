@@ -158,10 +158,18 @@ export async function api(url, { token, body, method, binary = false, signal, re
   });
   if (!res.ok) {
     let why;
+    let code;
     try {
-      why = (await res.json()).error;
+      const body = await res.json();
+      why = body.error;
+      if (
+        res.status === 401 &&
+        url.split('?')[0] === 'state' &&
+        res.headers.get('content-type')?.startsWith('application/json') &&
+        body.code === 'DEVICE_REVOKED'
+      ) code = body.code;
     } catch {}
-    throw Object.assign(Error(why || '服务未响应 (' + res.status + ')'), { status: res.status });
+    throw Object.assign(Error(why || '服务未响应 (' + res.status + ')'), { status: res.status, code });
   }
   if (binary) return new Uint8Array(await res.arrayBuffer());
   return res.json();
@@ -297,8 +305,23 @@ export async function updateDevice(local, replacement, change) {
     const get = os.get('me');
     get.onsuccess = () => {
       const current = get.result;
+      if (change?.forget) {
+        // Never let a stale response wipe another tab's newer login or handoff.
+        if (
+          current?.id === local.id &&
+          current.guard?.box === local.guard?.box &&
+          (!change.revoked || !current.pending)
+        ) {
+          for (const key of ['me', 'waiting', 'resume']) os.delete(key);
+        }
+        return;
+      }
       if (!current || current.id !== local.id || current.guard?.box !== local.guard?.box) {
         tx.abort();
+        return;
+      }
+      if (change?.resume) {
+        os.put(change.resume, 'resume');
         return;
       }
       // A staged replacement must survive a lost response or browser restart.
@@ -323,6 +346,7 @@ export async function updateDevice(local, replacement, change) {
         return;
       }
       const next = replacement || current;
+      if (change?.adopt) os.delete('resume');
       next.v = Math.max(current.v, local.v, next.v);
       os.put(next, 'me');
     };

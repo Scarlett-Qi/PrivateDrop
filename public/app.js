@@ -59,6 +59,7 @@ const codeInLink = location.hash.startsWith('#join=') ? location.hash.slice(6) :
 if (location.hash) history.replaceState(null, '', '/');
 document.querySelectorAll('[data-icon]').forEach((n) => (n.innerHTML = icon(n.dataset.icon)));
 const say = (s) => {
+  if (leaving) return;
   const n = $('notice');
   (dialog.open ? dialog : document.body).append(n);
   n.hidden = false;
@@ -121,7 +122,15 @@ let me,
   all = [],
   loaded = 40,
   streamReady = false;
-const req = (url, opt = {}) => api(url, { token: me.token, ...opt });
+const session = new AbortController();
+const req = (url, opt = {}) =>
+  api(url, {
+    token: me.token,
+    signal: AbortSignal.any
+      ? AbortSignal.any([session.signal, AbortSignal.timeout(90000)])
+      : session.signal,
+    ...opt,
+  });
 const post = (path, body) => req(path, { body });
 const del = (path) => req(path, { method: 'DELETE' });
 const secretField = (name, tip) =>
@@ -135,6 +144,15 @@ const nameField = () =>
   platform +
   '"></label>';
 const readCode = () => $('code').value.trim().split('#join=').pop().replace(/\s/g, '');
+function revealCode(id, seed) {
+  const field = $(id);
+  let visible = false;
+  click(id, () => {
+    visible = !visible;
+    field.textContent = visible ? seed : '••••••••  点击显示恢复码';
+    field.setAttribute('aria-pressed', String(visible));
+  });
+}
 function setup() {
   show(
     head('创建私人空间', '先在服务器执行以下命令，获取一次性初始化码。') +
@@ -159,13 +177,13 @@ function setup() {
         '保存主设备恢复码',
         '清除浏览器数据或更换主设备时，需要这个恢复码。请离线保管，拿到它的人可以读取整个空间。',
       ) +
-        '<form class="form" id="form"><div class="secret" id="recovery">' +
-        seed +
-        '</div><button type="button" class="soft" id="copyRecovery">' +
+        '<form class="form" id="form"><button type="button" class="secret" aria-pressed="false" id="recovery">••••••••  点击显示恢复码</button>' +
+        '<button type="button" class="soft" id="copyRecovery">' +
         icon('copy') +
         '复制恢复码</button><label class="check"><input id="backed" required type="checkbox">我已将恢复码保存在安全的位置</label><button type="submit" class="primary">创建并进入</button><button type="button" class="link" id="back">返回</button></form>',
     );
     click('back', setup);
+    revealCode('recovery', seed);
     click('copyRecovery', () => copy(seed));
     form(async () => {
       await api('setup', { body: { code, owner: devices[0] } });
@@ -185,7 +203,7 @@ function join(restore = false, code = '') {
     head(
       restore ? '恢复主设备' : '连接已有空间',
       restore
-        ? '仅在你信任的设备上输入创建空间时保存的恢复码。'
+        ? '仅在可信设备上输入恢复码。原浏览器仍可访问，新浏览器需单独开启 PIN。'
         : '主设备点「添加设备」，再扫码或输入配对码。',
     ) +
       '<form class="form" id="form">' +
@@ -201,6 +219,7 @@ function join(restore = false, code = '') {
       '</button></form>',
   );
   $('code').value = code;
+  if (restore) $('code').type = 'password';
   if (!restore) bindScanner({ dialog, modal });
   click('other', () => join(!restore));
   form(async () => {
@@ -268,7 +287,7 @@ function close() {
 }
 dialog.onclose = () => {
   clearInterval(inviteTimer);
-  if (dialog.open) return;
+  if (dialog.open || leaving) return;
   dialog.inert = true;
   panel.querySelector('video')?.pause();
   // Native close immediately restores focus and stops the scanner. Keep the
@@ -448,13 +467,13 @@ async function transferDetails() {
       '<h2>接任主设备</h2><p>「' +
       name +
       '」请求把管理权交给本机。请离线保存本页的新恢复码。接受前刷新页面会生成不同的码，只有接受时显示的那份会在转让完成后生效。</p>' +
-      '<div class="secret" id="newRecovery">' +
-      seed +
-      '</div><button id="copyNew" class="soft">' +
+      '<button type="button" class="secret" aria-pressed="false" id="newRecovery">••••••••  点击显示恢复码</button>' +
+      '<button id="copyNew" class="soft">' +
       icon('copy') +
       '复制新恢复码</button>' +
       '<label class="check"><input type="checkbox" id="savedNew">我已安全保存新的主设备恢复码</label><button id="acceptTransfer" class="primary" disabled>接受并显示确认码</button>';
     run = () => {
+      revealCode('newRecovery', seed);
       click('copyNew', () => copy(seed));
       $('savedNew').onchange = () => {
         $('acceptTransfer').disabled = !$('savedNew').checked;
@@ -557,14 +576,13 @@ async function adoptHandoff() {
   const next = await openCredential(me, pending.next);
   let current;
   try {
-    current = await api('state', { token: next.token });
+    current = await api('state', { token: next.token, signal: AbortSignal.timeout(10000) });
   } catch (e) {
     if (e.status === 401) return false;
     throw e;
   }
   await readRing(next, current);
   await updateDevice(me, { ...pending.next, v: current.v }, { adopt: pending.tx });
-  await store('resume', null);
   leave(true);
   return true;
 }
@@ -876,26 +894,58 @@ function settings() {
 const sessions =
   'BroadcastChannel' in globalThis ? new BroadcastChannel('privatedrop.session') : null;
 const streams = new Set();
+const objectUrls = new Set();
+function objectUrl(blob) {
+  session.signal.throwIfAborted();
+  const url = URL.createObjectURL(blob);
+  objectUrls.add(url);
+  return url;
+}
+function releaseUrl(url) {
+  if (objectUrls.delete(url)) URL.revokeObjectURL(url);
+}
 // Discard restored sessions, including tabs frozen before another tab enabled its lock.
 window.addEventListener('pageshow', (e) => {
   if (e.persisted) leave();
 });
 let leaving = false;
-function leave(broadcast = false) {
+function stopSession() {
   if (leaving) return;
   leaving = true;
-  if (broadcast) sessions?.postMessage('clear');
+  session.abort();
   clearInterval(sync.timer);
   clearInterval(inviteTimer);
+  clearInterval(waitTimer);
+  clearInterval(armLock.timer);
+  ticketActive = false;
+  panel.querySelector('video')?.pause();
+  if (dialog.open) dialog.close();
+  panel.replaceChildren();
+  $('shell').hidden = true;
+  $('message').value = '';
+  $('notice').hidden = true;
+  $('notice').textContent = '';
+  resetSearch();
+  for (const id of ['feed', 'roster', 'jobs', 'downloads', 'onboard']) $(id).replaceChildren();
   for (const job of jobs) {
     job.stop = true;
     job.controller?.abort();
   }
-  for (const port of streams) port.postMessage('stop');
+  jobs.length = 0;
+  for (const port of streams) {
+    port.postMessage('stop');
+    port.close();
+  }
   streams.clear();
+  for (const url of objectUrls) releaseUrl(url);
   profiles.clear();
-  me = ring = state = null;
+  recoveryDraft = ring = state = null;
   all = [];
+}
+function leave(broadcast = false) {
+  stopSession();
+  me = null;
+  if (broadcast) sessions?.postMessage('clear');
   document.body.replaceChildren();
   location.replace('/');
 }
@@ -903,11 +953,41 @@ if (sessions)
   sessions.onmessage = (e) => {
     if (e.data === 'clear') leave();
   };
-async function forget() {
-  await store('me', null);
-  await store('waiting', null);
-  await store('resume', null);
+async function forget(local = me) {
+  await updateDevice(local, null, { forget: true });
   leave(true);
+}
+async function disconnected(error) {
+  const active = me;
+  stopSession();
+  try {
+    if (await adoptHandoff()) return;
+    // A removal can race with pagination. Only /state confirms revocation.
+    if (error.code !== 'DEVICE_REVOKED') {
+      try {
+        await api('state', { token: active.token, signal: AbortSignal.timeout(6000) });
+      } catch (e) {
+        error = e;
+      }
+    }
+    if (error.code === 'DEVICE_REVOKED' && !(await store('me'))?.pending) {
+      await updateDevice(active, null, { forget: true, revoked: true });
+      return leave(true);
+    }
+  } catch {
+    // A pending transfer or a storage failure needs a retry with intact keys.
+  }
+  const local = { id: active.id, guard: active.guard };
+  me = null;
+  show(
+    head('此设备已断开', '暂时无法确认授权。请检查登录状态后重连，本机凭据已保留。') +
+    '<button class="soft" id="restart">重新连接</button>' +
+    '<button class="link" id="clearLocal">退出此浏览器</button>',
+  );
+  click('restart', () => location.reload());
+  click('clearLocal', () =>
+    ask('退出此浏览器？', '将清除本机凭据和未完成的转让。', '退出', () => forget(local), true),
+  );
 }
 const pinField = (id, title) =>
   '<label>' +
@@ -963,7 +1043,7 @@ function pinScreen(saved) {
       '退出并清除本机配对？',
       '仅清除此浏览器的凭据和续传记录。主设备需要原恢复码，其他设备需要重新配对。服务器内容会保留。',
       '清除本机配对',
-      forget,
+      () => forget(saved),
       true,
     ),
   );
@@ -984,6 +1064,7 @@ function armLock() {
   const delay = 300000;
   let last = Date.now();
   const check = (activity = false) => {
+    if (leaving) return;
     if (Date.now() - last >= delay) return leave();
     if (activity) last = Date.now();
   };
@@ -991,7 +1072,7 @@ function armLock() {
     document.addEventListener(event, () => check(true), { capture: true, passive: true });
   document.addEventListener('visibilitychange', () => check());
   window.addEventListener('pageshow', () => check());
-  setInterval(() => check(), 1000);
+  armLock.timer = setInterval(() => check(), 1000);
   $('lockNow').hidden = false;
   click('lockNow', () => leave(true));
 }
@@ -1057,6 +1138,7 @@ async function decodeRows(list) {
   );
 }
 async function sync(force = false) {
+  if (leaving) return;
   if (polling) {
     if (force) rerun = true;
     return;
@@ -1129,34 +1211,12 @@ async function sync(force = false) {
     }
     if (!descend && s.latest > previous) say('有新消息，向下滚动查看');
   } catch (e) {
-    if (e.status === 401) {
-      if (await adoptHandoff()) return;
-      clearInterval(inviteTimer);
-      clearInterval(waitTimer);
-      if (dialog.open) dialog.close();
-      for (const j of jobs) {
-        j.stop = true;
-        j.controller?.abort();
-      }
-      resetSearch();
-      $('shell').hidden = true;
-      $('feed').replaceChildren();
-      $('roster').replaceChildren();
-      all = [];
-      profiles.clear();
-      ring = null;
-      show(
-        head('此设备已断开', '访问许可已失效，请重新配对或使用主设备恢复码。') +
-          '<button class="soft" id="restart">重新连接</button>',
-      );
-      click('restart', forget);
-      clearInterval(sync.timer);
-      return;
-    }
+    if (leaving) return;
+    if (e.status === 401) return await disconnected(e);
     status(true);
     if (!leaving && hasMore && needsHistory()) {
       searchFailed = true;
-      if ($('senderHint')) $('senderHint').textContent = '设备列表不完整，请检查连接后重试。';
+      if ($('loadSenders')) $('loadSenders').textContent = '连接失败，点击重试';
       render();
     }
     if (force || !state || e.name === 'OperationError') throw e;
@@ -1334,7 +1394,8 @@ let filters = {},
   resultLimit = 40;
 const searching = () =>
   !!($('query').value.trim() || filters.type || filters.sender || filters.from || filters.to);
-const needsHistory = () => searching() || (dialog.open && !!$('filterForm'));
+const needsHistory = () => searching() || (dialog.open && !!$('filterForm') && loadSenders);
+let loadSenders = false;
 function resetSearch() {
   filters = {};
   $('query').value = '';
@@ -1351,6 +1412,7 @@ function senderOptions() {
   for (const id of Object.keys(ring.names)) {
     names.set(profileId(state, id), displayDevice(id).name);
   }
+  const current = new Set(names.keys());
   for (const m of all) {
     const id = profileId(state, m.author);
     if (!m.data.bad && !names.has(id))
@@ -1359,7 +1421,8 @@ function senderOptions() {
   for (const name of names.values()) counts.set(name, (counts.get(name) || 0) + 1);
   for (const [id, name] of names) {
     const suffix = counts.get(name) > 1 ? ' · ' + id.slice(0, 6) : '';
-    names.set(id, name + suffix + (id === self ? '（本机）' : ''));
+    const label = id === self ? '（本机）' : current.has(id) ? '' : '（历史设备）';
+    names.set(id, name + suffix + label);
   }
   return names;
 }
@@ -1375,6 +1438,7 @@ function runSearch() {
   render(true);
 }
 function editFilters() {
+  loadSenders = false;
   openFilters({
     modal,
     close,
@@ -1389,7 +1453,11 @@ function editFilters() {
       runSearch();
     },
   });
-  completeHistory();
+  click('loadSenders', () => {
+    loadSenders = true;
+    $('loadSenders').textContent = '正在查找更早的记录…';
+    completeHistory();
+  });
 }
 click('filters', editFilters);
 click('criteria', editFilters);
@@ -1502,7 +1570,8 @@ async function smallBlob(m, update) {
     io = routes.connection(),
     key = await aes(m.data.file.key);
   for (let i = 0; i < Math.ceil(m.size / CHUNK); i++) {
-    parts.push(await chunkData(me, m, key, i, undefined, io));
+    parts.push(await chunkData(me, m, key, i, session.signal, io));
+    session.signal.throwIfAborted();
     const bytes = Math.min((i + 1) * CHUNK, m.size);
     update?.({ bytes, total: m.size, done: bytes === m.size });
   }
@@ -1517,12 +1586,12 @@ async function saveFile(m) {
   else {
     const update = downloadMeter(m);
     try {
-      a.href = URL.createObjectURL(await smallBlob(m, update));
+      a.href = objectUrl(await smallBlob(m, update));
     } catch (e) {
       update({ cancelled: true });
       throw e;
     }
-    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    setTimeout(() => releaseUrl(a.href), 60000);
   }
   document.body.append(a);
   a.click();
@@ -1620,9 +1689,9 @@ async function view(m) {
   };
   $('view').append(media);
   if (kind === 'image') enableImageActions($('view'), () => m);
-  media.src = streamReady ? mediaPath('view', m.id) : URL.createObjectURL(await smallBlob(m));
+  media.src = streamReady ? mediaPath('view', m.id) : objectUrl(await smallBlob(m));
   if (media.src.startsWith('blob:'))
-    dialog.addEventListener('close', () => URL.revokeObjectURL(media.src), { once: true });
+    dialog.addEventListener('close', () => releaseUrl(media.src), { once: true });
 }
 async function imageCopy(m) {
   if (m.size > 24 * 1024 * 1024 || !globalThis.ClipboardItem)
@@ -1694,6 +1763,7 @@ function queue(files) {
   drawJobs();
 }
 function drawJobs() {
+  if (leaving) return;
   $('jobs').innerHTML = jobs
     .map(
       (j, i) =>
@@ -1759,7 +1829,9 @@ async function saveResume(j) {
     name: j.file.name,
     modified: j.file.lastModified,
   };
-  await store('resume', { id: j.id, box: await pack(me.key, obj, 'resume/' + j.id) });
+  const resume = { id: j.id, box: await pack(me.key, obj, 'resume/' + j.id) };
+  session.signal.throwIfAborted();
+  await updateDevice(me, null, { resume });
 }
 async function resumeHint() {
   const saved = await store('resume');
@@ -1940,6 +2012,7 @@ async function send() {
     try {
       await deliver(rowFor(random(16), 0), { text });
     } catch (e) {
+      if (leaving) return;
       input.value = text + input.value;
       sizes();
       throw e;
@@ -2021,14 +2094,14 @@ async function start() {
     throw Error('请使用独立的 HTTPS 域名，或在本机通过 localhost 访问。');
   if ('serviceWorker' in navigator) {
     try {
-      await navigator.serviceWorker.register('/sw.js?v=4', {
+      await navigator.serviceWorker.register('/sw.js?v=5', {
         type: 'module',
         updateViaCache: 'none',
       });
       await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(r, 2500))]);
-      streamReady = !!navigator.serviceWorker.controller?.scriptURL.endsWith('/sw.js?v=4');
+      streamReady = !!navigator.serviceWorker.controller?.scriptURL.endsWith('/sw.js?v=5');
       navigator.serviceWorker.oncontrollerchange = () => {
-        streamReady = !!navigator.serviceWorker.controller?.scriptURL.endsWith('/sw.js?v=4');
+        streamReady = !!navigator.serviceWorker.controller?.scriptURL.endsWith('/sw.js?v=5');
         if (ring) render(false);
       };
     } catch {}

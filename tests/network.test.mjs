@@ -110,6 +110,7 @@ test('isolated direct listener enforces origin, scoped grants, roster changes an
   }
   for (const path of [
     '/',
+    '/readyz',
     '/api/info',
     '/api/state',
     '/api/rotate',

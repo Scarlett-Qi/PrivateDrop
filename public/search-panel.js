@@ -45,7 +45,8 @@ export function openFilters({ modal, close, tab, title, filters, senders, partia
     '<h2 tabindex="-1" autofocus>筛选消息</h2><form id="filterForm" autocomplete="off">' +
       '<label>关键词<input id="filterQuery" type="search" placeholder="搜索文字或文件名" maxlength="100" spellcheck="false"></label>' +
       typePicker +
-      '<label>发送设备<select id="filterSender"></select><small id="senderHint" hidden>设备列表可能不完整，正在查找更早的记录</small></label>' +
+      '<label>发送设备<select id="filterSender"></select></label>' +
+      '<small id="senderHint" hidden><button type="button" class="link" id="loadSenders">查找更早的发送设备</button></small>' +
       '<fieldset><legend>发送日期</legend><div class="periods">' +
       periods
         .map(

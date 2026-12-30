@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, readdirSync, statSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, statSync, rmSync, existsSync, truncateSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -28,8 +28,9 @@ import { readProfiles, writeProfile, profileId, resolveIcon } from '../public/pr
 const server = fileURLToPath(new URL('../server.mjs', import.meta.url));
 const root = mkdtempSync(join(tmpdir(), 'privatedrop-test-'));
 let child, base;
-async function launch() {
-  child = spawn(process.execPath, [server], {
+async function launch({ reserve = '64', fail = '' } = {}) {
+  const args = fail ? ['--import', new URL('./storage-faults.mjs', import.meta.url).href] : [];
+  child = spawn(process.execPath, [...args, server], {
     env: {
       ...process.env,
       PORT: '0',
@@ -37,6 +38,8 @@ async function launch() {
       DATA_DIR: root,
       QUOTA_GIB: '1',
       KEEP_DAYS: '7',
+      MIN_FREE_MIB: reserve,
+      FAIL_DELETE: fail,
     },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
@@ -105,7 +108,7 @@ test('private room lifecycle, storage, offline sync and revocation', async (t) =
     const box = await pack(key, phone.member, 'invite/' + ticket);
     await call(a, 'invite', { ticket });
     await call(null, 'join', { ticket, box });
-    await call(b, 'state', null, 401);
+    assert.equal((await call(b, 'state', null, 401)).code, undefined);
     const member = await unpack(key, (await call(a, 'invite')).box, 'invite/' + ticket);
     assert.equal(await checkCode(member), await checkCode(phone.member));
     await call(a, 'rotate', { ...(await rotate(a, [owner.member, member], ring.keys)), ticket });
@@ -121,6 +124,61 @@ test('private room lifecycle, storage, offline sync and revocation', async (t) =
     assert.equal(ring.members.length, 2);
   });
   const mobileLabel = { name: 'PROFILE-私密平板', icon: 'tablet' };
+  await t.test('low disk reserve rejects writes but preserves reads and liveness', async () => {
+    await stop();
+    await launch({ reserve: '1000000000' });
+    assert.equal((await fetch(base + '/healthz')).status, 200);
+    assert.equal((await fetch(base + '/readyz')).status, 503);
+    await call(a, 'start', { id: random(16), v: 2, size: 1 }, 507);
+    await call(a, 'send', { id: random(16), v: 2, size: 0, box: random() }, 507);
+    assert.equal((await call(b, 'list')).length, 1);
+    await stop();
+    await launch();
+    assert.deepEqual(await (await fetch(base + '/readyz')).json(), { ready: true });
+  });
+  await t.test('failed writes and truncated chunks cannot be published', async () => {
+    const draft = { id: random(16), v: 2, size: 1 };
+    const part = 'blob/' + draft.id + '/0';
+    const send = { ...draft, box: random() };
+    await call(a, 'start', draft);
+    await stop();
+    await launch({ fail: random(16) });
+    await call(a, part, new Uint8Array(29), 507);
+    await call(a, 'send', send, 409);
+    await stop();
+    await launch();
+    await call(a, part, new Uint8Array(29));
+    truncateSync(join(root, 'chunks', draft.id, '0'), 5);
+    await call(a, 'send', send, 409);
+    assert.deepEqual((await call(a, 'start', draft)).parts, []);
+    await call(a, part, new Uint8Array(29));
+    await call(a, 'send', send);
+    await call(a, 'msg/' + draft.id, null, 200, 'DELETE');
+  });
+  await t.test('directory failure is isolated, queued, and retried after restart', async () => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const first = { id: random(16), v: 2, size: 1 };
+    const other = { ...first, id: random(16) };
+    for (const draft of [first, other]) await call(a, 'start', draft);
+    await stop();
+    await launch({ fail: first.id });
+    for (const draft of [first, other]) await call(a, 'draft/' + draft.id, null, 200, 'DELETE');
+    await call(a, 'start', first, 409);
+    assert.equal((await fetch(base + '/readyz')).status, 503);
+    assert.equal((await fetch(base + '/healthz')).status, 200);
+    await stop();
+    assert(existsSync(join(root, 'chunks', first.id)));
+    assert(!existsSync(join(root, 'chunks', other.id)));
+    const db = new DatabaseSync(join(root, 'store.sqlite'));
+    assert.equal(db.prepare('SELECT attempts FROM pending_deletes WHERE id=?').get(first.id).attempts, 1);
+    db.exec('UPDATE pending_deletes SET due=0');
+    db.close();
+    await launch();
+    for (let i = 0; i < 50 && existsSync(join(root, 'chunks', first.id)); i++)
+      await new Promise((done) => setTimeout(done, 20));
+    assert(!existsSync(join(root, 'chunks', first.id)));
+    assert.equal((await fetch(base + '/readyz')).status, 200);
+  });
   const desktopLabel = { name: 'PROFILE-私密工作站', icon: 'laptop' };
   await t.test(
     'encrypted device profiles, editing rights, conflict and invalid metadata',
@@ -398,7 +456,11 @@ test('private room lifecycle, storage, offline sync and revocation', async (t) =
           ownerRing.keys,
         ),
       );
-      await call(former, 'state', null, 401);
+      assert.equal((await call(former, 'state', null, 401)).code, 'DEVICE_REVOKED');
+      await stop();
+      await launch();
+      assert.equal((await call(former, 'state?r=old', null, 401)).code, 'DEVICE_REVOKED');
+      assert.equal((await call({ token: random() }, 'state', null, 401)).code, undefined);
       const latest = await call(next, 'state');
       await call(former, 'profile', changed, 401);
       const latestRing = await readRing(next, latest);

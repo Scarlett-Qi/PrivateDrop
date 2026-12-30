@@ -1,4 +1,4 @@
-import { api, store, readRing, readMessage, chunkData, CHUNK, aes, previewType } from './core.js';
+import { api, readRing, readMessage, chunkData, CHUNK, aes, previewType } from './core.js';
 // These paths exist only inside the local service worker. Never cache plaintext.
 self.addEventListener('install', (e) => e.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
@@ -15,12 +15,8 @@ self.addEventListener('fetch', (event) => {
 // Download navigations do not always provide a clientId. Ask the originating
 // page for a short-lived channel. No credential is stored in the worker or URL.
 async function channel(page, id, save) {
-  if (!page) {
-    // Older open clients can finish a transfer only while PIN protection is off.
-    const local = await store('me');
-    if (!local?.token || local.guard) throw Error();
-    return { local };
-  }
+  // Every stream needs a live page that can stop it on lock or revocation.
+  if (!page) throw Error();
   const clients = await self.clients.matchAll({ type: 'window' });
   const ports = [];
   try {
@@ -73,9 +69,17 @@ async function response(req, id, save, local, port) {
       else controller.abort();
     };
   const [state, row] = await Promise.all(
-    ['state', 'item/' + id].map((p) => api(p, { token: local.token })),
+    ['state', 'item/' + id].map((p) =>
+      api(p, {
+        token: local.token,
+        signal: AbortSignal.any
+          ? AbortSignal.any([controller.signal, AbortSignal.timeout(90000)])
+          : controller.signal,
+      }),
+    ),
   );
   const data = await readMessage(await readRing(local, state), row);
+  controller.signal.throwIfAborted();
   if (!data.file || row.id !== id || row.size < 1) throw Error();
   const key = await aes(data.file.key),
     size = row.size,
@@ -113,6 +117,7 @@ async function response(req, id, save, local, port) {
       const pos = i * CHUNK;
       try {
         const data = await chunkData(local, row, key, i++, controller.signal, io);
+        controller.signal.throwIfAborted();
         out.enqueue(data.subarray(Math.max(0, start - pos), Math.min(CHUNK, end - pos + 1)));
         const done = pos + data.length > end;
         if (save)

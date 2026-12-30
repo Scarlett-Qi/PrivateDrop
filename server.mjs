@@ -10,6 +10,9 @@ import {
   existsSync,
   renameSync,
   readdirSync,
+  statfsSync,
+  statSync,
+  unlinkSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,9 +42,12 @@ const GiB = 2 ** 30,
   chunk = 4 * 1024 * 1024,
   day = 86400000;
 const quota = Number(process.env.QUOTA_GIB || 20) * GiB,
+  reserve = Number(process.env.MIN_FREE_MIB || 64) * 1024 ** 2,
   defaultAge = Number(process.env.KEEP_DAYS || 7) * day;
 if (
   !Number.isSafeInteger(quota) ||
+  !Number.isSafeInteger(reserve) ||
+  reserve < 0 ||
   quota < chunk ||
   !Number.isSafeInteger(defaultAge) ||
   defaultAge < day
@@ -62,7 +68,9 @@ CREATE TABLE IF NOT EXISTS invite(ticket TEXT PRIMARY KEY,expires INTEGER,box TE
 CREATE TABLE IF NOT EXISTS posts(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE,author TEXT,v INTEGER,
  box TEXT, size INTEGER, time INTEGER,star INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY,author TEXT,v INTEGER,size INTEGER,time INTEGER);
-CREATE TABLE IF NOT EXISTS parts(id TEXT,idx INTEGER,PRIMARY KEY(id,idx));`);
+CREATE TABLE IF NOT EXISTS parts(id TEXT,idx INTEGER,PRIMARY KEY(id,idx));
+CREATE TABLE IF NOT EXISTS pending_deletes(id TEXT PRIMARY KEY, attempts INTEGER DEFAULT 0, due INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS revoked(proof TEXT PRIMARY KEY, expires INTEGER NOT NULL);`);
 const one = (q, ...p) => db.prepare(q).get(...p),
   rows = (q, ...p) => db.prepare(q).all(...p),
   run = (q, ...p) => db.prepare(q).run(...p);
@@ -85,17 +93,89 @@ function transaction(fn) {
     fn();
     db.exec('COMMIT');
   } catch (e) {
-    db.exec('ROLLBACK');
+    if (db.isTransaction) db.exec('ROLLBACK');
     throw e;
   }
 }
-function delFiles(id) {
+// Remove access and queue the disk work in the same transaction. An I/O error
+// after a successful roster change must not turn it into a failed API call.
+function queueDeletion(id) {
   run('DELETE FROM parts WHERE id=?', id);
-  rmSync(join(blobs, id), { recursive: true, force: true });
+  run('INSERT OR IGNORE INTO pending_deletes(id) VALUES(?)', id);
+  scheduleSweep();
+}
+let scheduled = false;
+function scheduleSweep() {
+  if (scheduled) return;
+  scheduled = true;
+  setImmediate(() => {
+    scheduled = false;
+    try {
+      const batch = rows('SELECT id,attempts FROM pending_deletes WHERE due<=? LIMIT 16', Date.now());
+      for (const { id, attempts } of batch) {
+        try {
+          // A previous version may have reused an id during a rollback.
+          if (!one('SELECT 1 FROM posts WHERE id=? UNION SELECT 1 FROM drafts WHERE id=?', id, id)) {
+            if (!/^[a-zA-Z0-9_-]{22}$/.test(id)) throw Error('Invalid object id');
+            rmSync(join(blobs, id), { recursive: true, force: true });
+          }
+          run('DELETE FROM pending_deletes WHERE id=?', id);
+        } catch (e) {
+          console.error('Cleanup retry', attempts + 1, e.code || e.name);
+          const delay = 60000 * 2 ** Math.min(attempts, 6);
+          run('UPDATE pending_deletes SET attempts=attempts+1,due=? WHERE id=?', Date.now() + delay, id);
+        }
+      }
+      if (batch.length === 16) scheduleSweep();
+    } catch (e) {
+      console.error('Cleanup unavailable', e.code || e.name);
+    }
+  });
+}
+function checkSpace(bytes = 0) {
+  const fs = statfsSync(blobs);
+  check(
+    fs.bavail * fs.bsize >= reserve + bytes && (!fs.files || fs.ffree > 0),
+    507,
+    '服务器磁盘空间不足，请释放空间后重试',
+  );
+}
+// A missing/truncated draft part must be sent again, even if SQLite still lists it.
+function draftParts({ id, size }) {
+  const parts = [];
+  for (const { idx } of rows('SELECT idx FROM parts WHERE id=?', id)) {
+    const file = statSync(join(blobs, id, String(idx)), { throwIfNoEntry: false });
+    const expected = Math.min(chunk, size - idx * chunk) + 28;
+    if (file?.isFile() && file.size === expected) parts.push(idx);
+    else run('DELETE FROM parts WHERE id=? AND idx=?', id, idx);
+  }
+  return parts;
+}
+let lastProbe = 0, writable = false, maintenanceFailed = false;
+function storageReady() {
+  try {
+    checkSpace(chunk + 28);
+    if (maintenanceFailed || one('SELECT 1 FROM pending_deletes WHERE attempts>0 LIMIT 1')) return false;
+    if (Date.now() - lastProbe >= 30000) {
+      lastProbe = Date.now();
+      writable = false;
+      const probe = join(blobs, '.write-check');
+      if (existsSync(probe)) unlinkSync(probe);
+      writeFileSync(probe, '1', { flag: 'wx', flush: true });
+      unlinkSync(probe);
+      transaction(() => run('UPDATE settings SET v=v'));
+      writable = true;
+    }
+    return writable;
+  } catch {
+    return false;
+  }
 }
 function activeTransfer() {
-  if (run('DELETE FROM handoff WHERE expires<=?', Date.now()).changes) changed();
-  return one('SELECT * FROM handoff');
+  const h = one('SELECT * FROM handoff');
+  if (!h || h.expires > Date.now()) return h;
+  run('DELETE FROM handoff');
+  changed();
 }
 // Map replacement identities to the same display profile. Never use a display
 // profile for authorization: requests must carry the current device credential.
@@ -115,7 +195,8 @@ function linkProfile(previous, next) {
   run('INSERT INTO profile_links VALUES(?,?)', next, profileId(previous));
 }
 function clean(t = Date.now()) {
-  activeTransfer();
+  if (run('DELETE FROM handoff WHERE expires<=?', t).changes) changed();
+  run('DELETE FROM revoked WHERE expires<=?', t);
   // Removed devices keep their last label only while their messages remain.
   run(
     `DELETE FROM profile_links WHERE author NOT IN (SELECT id FROM devices UNION SELECT author FROM posts)`,
@@ -128,23 +209,45 @@ function clean(t = Date.now()) {
     t - maxAge(),
     t - day,
   );
-  for (const { id } of expired) {
-    run('DELETE FROM posts WHERE id=?', id);
-    run('DELETE FROM drafts WHERE id=?', id);
-    delFiles(id);
+  if (expired.length) {
+    transaction(() => {
+      for (const { id } of expired) {
+        run('DELETE FROM posts WHERE id=?', id);
+        run('DELETE FROM drafts WHERE id=?', id);
+        queueDeletion(id);
+      }
+    });
     changed();
   }
+}
+let scanOrphans = true;
+function maintain() {
+  try {
+    clean();
+    if (scanOrphans) {
+      for (const id of readdirSync(blobs)) {
+        if (id === '.write-check') unlinkSync(join(blobs, id));
+        else if (
+          /^[a-zA-Z0-9_-]{22}$/.test(id) &&
+          !one('SELECT id FROM posts WHERE id=? UNION SELECT id FROM drafts WHERE id=?', id, id)
+        )
+          transaction(() => queueDeletion(id));
+      }
+      scanOrphans = false;
+    }
+    maintenanceFailed = false;
+  } catch (e) {
+    maintenanceFailed = true;
+    console.error('Maintenance failed', e.code || e.name);
+  }
+  scheduleSweep();
 }
 if (!ver()) {
   if (!existsSync(setup)) writeFileSync(setup, rand() + '\n', { mode: 0o600 });
   console.log('首次启动。在容器内运行 cat /data/setup-code 查看一次性初始化码。');
 } else rmSync(setup, { force: true });
-clean();
-for (const id of readdirSync(blobs)) {
-  if (!one('SELECT id FROM posts WHERE id=? UNION SELECT id FROM drafts WHERE id=?', id, id))
-    delFiles(id);
-}
-setInterval(clean, 60000).unref();
+maintain();
+setInterval(maintain, 60000).unref();
 function check(ok, status = 400, msg = '请求参数无效') {
   if (!ok) throw Object.assign(Error(msg), { status });
 }
@@ -280,6 +383,11 @@ async function handle(req, res, ingress) {
     return blob(req, res, match, me, () => grantIdentity(req, match[1]), ok);
   }
   if (path === 'GET /healthz') return ok();
+  if (path === 'GET /readyz') {
+    const ready = storageReady();
+    if (!ready) res.statusCode = 503;
+    return ok({ ready });
+  }
   if (!p.startsWith('/api/')) {
     const asset = web.get(p === '/' ? '/index.html' : p);
     check(method === 'GET' && asset, 404, '未找到');
@@ -339,6 +447,17 @@ async function handle(req, res, ingress) {
     return ok();
   }
   const me = identity(req);
+  // A generic 401 (including a proxy login page) must never erase local keys.
+  if (!me && path === 'GET /api/state') {
+    const bearer = req.headers.authorization?.slice(7);
+    if (
+      token(bearer) &&
+      one('SELECT 1 FROM revoked WHERE proof=? AND expires>?', hash('removed/' + hash(bearer)), Date.now())
+    ) {
+      res.statusCode = 401;
+      return ok({ code: 'DEVICE_REVOKED', error: '设备已被主设备移除' });
+    }
+  }
   check(me, 401, '设备尚未获准或已移除');
   const owner = () => check(me.owner, 403, '仅主设备可操作');
   const routes = { primary: ingress, direct, instance: direct ? instance : '' };
@@ -560,6 +679,14 @@ async function handle(req, res, ingress) {
       );
     const stale = rows('SELECT id FROM drafts');
     transaction(() => {
+      for (const o of old) {
+        if (!list.some((d) => d.auth === o.auth))
+          run(
+            'INSERT OR REPLACE INTO revoked VALUES(?,?)',
+            hash('removed/' + o.auth),
+            Date.now() + 90 * day,
+          );
+      }
       run('DELETE FROM devices');
       run('DELETE FROM ownerwrap');
       run('DELETE FROM invite');
@@ -567,9 +694,9 @@ async function handle(req, res, ingress) {
         run('INSERT INTO devices VALUES(?,?,?,?)', d.id, d.auth, +(d.id === me.id), d.box);
       run('UPDATE settings SET v=?', b.v);
       run('DELETE FROM drafts');
+      for (const d of stale) queueDeletion(d.id);
     });
     changed();
-    for (const d of stale) delFiles(d.id);
     return ok();
   }
   if (path === 'GET /api/list') {
@@ -590,6 +717,8 @@ async function handle(req, res, ingress) {
       b.size,
     );
     if (!prev) {
+      check(!one('SELECT 1 FROM pending_deletes WHERE id=?', b.id), 409, '文件正在清理');
+      checkSpace(b.size + Math.ceil(b.size / chunk) * 28);
       check(
         !one('SELECT 1 FROM posts WHERE id=? UNION SELECT 1 FROM drafts WHERE id=?', b.id, b.id),
         409,
@@ -603,7 +732,8 @@ async function handle(req, res, ingress) {
       mkdirSync(join(blobs, b.id), { recursive: true });
       run('INSERT INTO drafts VALUES(?,?,?,?,?)', b.id, me.id, b.v, b.size, Date.now());
     }
-    return ok({ parts: rows('SELECT idx FROM parts WHERE id=?', b.id).map((r) => r.idx) });
+    if (prev && !existsSync(join(blobs, b.id))) mkdirSync(join(blobs, b.id));
+    return ok({ parts: prev ? draftParts(prev) : [] });
   }
   const match = blobRoute.exec(p);
   if (match) {
@@ -619,15 +749,16 @@ async function handle(req, res, ingress) {
       check(prev.author === me.id, 403);
       return ok();
     }
+    check(!one('SELECT 1 FROM pending_deletes WHERE id=?', b.id), 409, '文件正在清理');
     const d = one('SELECT * FROM drafts WHERE id=?', b.id);
     if (d)
       check(
-        d.author === me.id &&
-          one('SELECT count(*) n FROM parts WHERE id=?', b.id).n === Math.ceil(d.size / chunk),
+        d.author === me.id && draftParts(d).length === Math.ceil(d.size / chunk),
         409,
         '文件尚未完整上传',
       );
     check((d?.size || 0) === b.size);
+    checkSpace(b.box.length);
     check(usage() + b.box.length <= quota, 413, '空间已满，请删除旧消息');
     transaction(() => {
       run(
@@ -654,11 +785,15 @@ async function handle(req, res, ingress) {
   if (action) {
     const [, kind, id] = action;
     if (method === 'DELETE' && kind === 'draft') {
-      if (run('DELETE FROM drafts WHERE id=? AND author=?', id, me.id).changes) delFiles(id);
+      transaction(() => {
+        if (run('DELETE FROM drafts WHERE id=? AND author=?', id, me.id).changes) queueDeletion(id);
+      });
       return ok();
     }
     if (method === 'DELETE' && kind === 'msg') {
-      if (run('DELETE FROM posts WHERE id=?', id).changes) delFiles(id);
+      transaction(() => {
+        if (run('DELETE FROM posts WHERE id=?', id).changes) queueDeletion(id);
+      });
       changed();
       return ok();
     }
@@ -693,10 +828,13 @@ async function blob(req, res, match, me, authorize, ok) {
       check(data.length === len);
       check(draft()?.v === d.v && authorize()?.id === me.id, 409, '设备列表变化，请重新发送');
       if (!one('SELECT 1 FROM parts WHERE id=? AND idx=?', id, i)) {
-        writeFileSync(f + '.tmp', data);
+        checkSpace(data.length);
+        writeFileSync(f + '.tmp', data, { flush: true });
         renameSync(f + '.tmp', f);
-        run('INSERT INTO parts VALUES(?,?)', id, i);
-        run('UPDATE drafts SET time=? WHERE id=?', Date.now(), id);
+        transaction(() => {
+          run('INSERT INTO parts VALUES(?,?)', id, i);
+          run('UPDATE drafts SET time=? WHERE id=?', Date.now(), id);
+        });
       }
     } finally {
       uploads--;
@@ -709,6 +847,8 @@ async function blob(req, res, match, me, authorize, ok) {
 function listen(ingress, host, number) {
   const server = createServer({ maxHeaderSize: 16384, requestTimeout: 120000 }, (req, res) => {
     handle(req, res, ingress).catch((e) => {
+      if (['ENOSPC', 'EDQUOT'].includes(e.code) || (e.errcode & 255) === 13)
+        e = Object.assign(Error('服务器磁盘空间不足，请释放空间后重试'), { status: 507 });
       if (!e.status) console.error('Internal error', e.code || e.name);
       if (res.headersSent) return res.destroy();
       res.writeHead(e.status || 500, {
