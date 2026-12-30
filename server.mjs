@@ -26,12 +26,18 @@ const GiB = 2 ** 30,
   chunk = 4 * 1024 * 1024,
   day = 86400000;
 const quota = Number(process.env.QUOTA_GIB || 20) * GiB,
-  age = Number(process.env.KEEP_DAYS || 7) * day;
-if (!Number.isSafeInteger(quota) || quota < chunk || !Number.isSafeInteger(age) || age < day)
+  defaultAge = Number(process.env.KEEP_DAYS || 7) * day;
+if (
+  !Number.isSafeInteger(quota) ||
+  quota < chunk ||
+  !Number.isSafeInteger(defaultAge) ||
+  defaultAge < day
+)
   throw Error('Invalid limits');
 const db = new DatabaseSync(join(root, 'store.sqlite'));
 db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=3000;
 CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY, auth TEXT UNIQUE, owner INTEGER, box TEXT);
+CREATE TABLE IF NOT EXISTS retention(singleton INTEGER PRIMARY KEY CHECK(singleton=1),days INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(v INTEGER);
 INSERT INTO settings SELECT 0 WHERE NOT EXISTS(SELECT 1 FROM settings);
 CREATE TABLE IF NOT EXISTS invite(ticket TEXT PRIMARY KEY,expires INTEGER,box TEXT);
@@ -42,6 +48,8 @@ CREATE TABLE IF NOT EXISTS parts(id TEXT,idx INTEGER,PRIMARY KEY(id,idx));`);
 const one = (q, ...p) => db.prepare(q).get(...p),
   rows = (q, ...p) => db.prepare(q).all(...p),
   run = (q, ...p) => db.prepare(q).run(...p);
+const retention = () => one('SELECT days FROM retention WHERE singleton=1')?.days ?? null;
+const maxAge = () => (retention() ?? defaultAge / day) * day;
 const ver = () => one('SELECT v FROM settings').v;
 const hash = (s) => createHash('sha256').update(s).digest('base64url');
 const rand = () => randomBytes(32).toString('base64url');
@@ -67,12 +75,11 @@ function delFiles(id) {
   run('DELETE FROM parts WHERE id=?', id);
   rmSync(join(blobs, id), { recursive: true, force: true });
 }
-function clean() {
-  const t = Date.now();
+function clean(t = Date.now()) {
   run('DELETE FROM invite WHERE expires<=?', t);
   const expired = rows(
     'SELECT id FROM posts WHERE star=0 AND time<? UNION SELECT id FROM drafts WHERE time<?',
-    t - age,
+    t - maxAge(),
     t - day,
   );
   for (const { id } of expired) {
@@ -233,9 +240,29 @@ async function handle(req, res) {
       box: one('SELECT box FROM devices WHERE id=?', me.id).box,
       usage: usage(),
       quota,
-      days: age / day,
+      days: maxAge() / day,
+      defaultDays: defaultAge / day,
+      retention: retention(),
       latest: one('SELECT max(seq) AS n FROM posts').n || 0,
     });
+  }
+  if (path === 'POST /api/retention') {
+    owner();
+    check([null, 1, 3, 7, 14, 30, 90].includes(b.days));
+    const now = Date.now(),
+      cutoff = now - (b.days === null ? defaultAge : b.days * day);
+    const count = one('SELECT count(*) AS n FROM posts WHERE star=0 AND time<?', cutoff).n;
+    if (b.preview === true) return ok({ count, previous: retention() });
+    check(
+      b.previous === retention() && b.count === count,
+      409,
+      '保留设置或清理数量有变化，请重新确认',
+    );
+    if (b.days === null) run('DELETE FROM retention');
+    else run('INSERT OR REPLACE INTO retention VALUES(1,?)', b.days);
+    changed();
+    clean(now);
+    return ok({ count });
   }
   if (path === 'POST /api/invite') {
     owner();
@@ -303,7 +330,12 @@ async function handle(req, res) {
   if (path === 'POST /api/start') {
     current();
     check(validId(b.id) && Number.isSafeInteger(b.size) && b.size > 0 && b.size <= quota);
-    const prev = one('SELECT * FROM drafts WHERE id=? AND author=? AND size=?', b.id, me.id, b.size);
+    const prev = one(
+      'SELECT * FROM drafts WHERE id=? AND author=? AND size=?',
+      b.id,
+      me.id,
+      b.size,
+    );
     if (!prev) {
       check(
         !one('SELECT 1 FROM posts WHERE id=? UNION SELECT 1 FROM drafts WHERE id=?', b.id, b.id),
@@ -416,7 +448,10 @@ const server = createServer({ maxHeaderSize: 16384, requestTimeout: 120000 }, (r
   handle(req, res).catch((e) => {
     if (!e.status) console.error('Internal error', e.code || e.name);
     if (res.headersSent) return res.destroy();
-    res.writeHead(e.status || 500, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.writeHead(e.status || 500, {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+    });
     res.end(JSON.stringify({ error: e.status ? e.message : '服务异常，请检查磁盘和日志' }));
   });
 });

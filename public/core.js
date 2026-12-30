@@ -8,7 +8,8 @@ export const bytes = (n) => crypto.getRandomValues(new Uint8Array(n));
 export function b64(array) {
   const data = new Uint8Array(array);
   let s = '';
-  for (let i = 0; i < data.length; i += 8192) s += String.fromCharCode(...data.subarray(i, i + 8192));
+  for (let i = 0; i < data.length; i += 8192)
+    s += String.fromCharCode(...data.subarray(i, i + 8192));
   return btoa(s).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 }
 export const un64 = (s) =>
@@ -27,7 +28,8 @@ async function derive(secret, label, n = 32) {
     ),
   );
 }
-export const aes = (raw) => sc.importKey('raw', un64(raw), 'AES-GCM', false, ['encrypt', 'decrypt']);
+export const aes = (raw) =>
+  sc.importKey('raw', un64(raw), 'AES-GCM', false, ['encrypt', 'decrypt']);
 export async function seal(key, input, context) {
   const iv = bytes(12),
     ciphertext = await sc.encrypt(
@@ -83,7 +85,11 @@ export async function rotate(local, members, oldKeys = {}) {
     const self = m.id === local.id,
       key = self ? local.key : await aes(m.raw);
     const content = { keys, names, ...(self ? { members } : {}) };
-    devices.push({ id: m.id, auth: m.auth, box: await pack(key, content, 'ring/' + m.id + '/' + v) });
+    devices.push({
+      id: m.id,
+      auth: m.auth,
+      box: await pack(key, content, 'ring/' + m.id + '/' + v),
+    });
   }
   return { devices, v };
 }
@@ -121,7 +127,8 @@ export async function store(key, value) {
   return new Promise((resolve, reject) => {
     const tx = d.transaction('local', value === undefined ? 'readonly' : 'readwrite');
     const os = tx.objectStore('local');
-    const r = value === undefined ? os.get(key) : value === null ? os.delete(key) : os.put(value, key);
+    const r =
+      value === undefined ? os.get(key) : value === null ? os.delete(key) : os.put(value, key);
     tx.oncomplete = () => resolve(r.result);
     tx.onabort = () => reject(tx.error);
   });
@@ -161,4 +168,31 @@ export function previewType(type) {
   return /^(image\/(jpeg|webp|png|gif|avif|bmp)|video\/(webm|mp4|ogg|quicktime))$/.test(type)
     ? type
     : 'application/octet-stream';
+}
+
+// All updates to an existing identity must preserve the current PIN policy, even
+// when another tab is finishing a device-list sync at the same time.
+export async function updateDevice(local, replacement) {
+  const d = await conn();
+  return new Promise((resolve, reject) => {
+    const tx = d.transaction('local', 'readwrite');
+    const os = tx.objectStore('local');
+    const get = os.get('me');
+    get.onsuccess = () => {
+      const current = get.result;
+      if (
+        !current ||
+        current.id !== local.id ||
+        (replacement && current.guard?.box !== local.guard?.box)
+      ) {
+        tx.abort();
+        return;
+      }
+      const next = replacement || current;
+      next.v = Math.max(current.v, local.v);
+      os.put(next, 'me');
+    };
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error || Error('本机设置有变化，请刷新后再试'));
+  });
 }

@@ -57,6 +57,14 @@
             <h2 id="title">我的传输</h2>
             <div id="sync" class="sync"><i data-icon="lock"></i><span>端到端加密</span></div>
           </div>
+          <button
+            hidden
+            class="icon"
+            id="lockNow"
+            data-icon="lock"
+            aria-label="立即锁定"
+            title="立即锁定"
+          ></button>
           <label id="search"
             ><i data-icon="search"></i
             ><input
@@ -79,6 +87,7 @@
         </div>
         <div id="dock">
           <div class="lane">
+            <div class="jobs" id="downloads"></div>
             <div class="jobs" id="jobs"></div>
             <div class="composer">
               <div class="tools">

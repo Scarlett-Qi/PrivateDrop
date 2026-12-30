@@ -7,13 +7,58 @@ self.addEventListener('fetch', (event) => {
   const m = /^\/local\/(view|save)\/([\w-]{22})$/.exec(u.pathname);
   if (u.origin !== self.location.origin || !m || event.request.method !== 'GET') return;
   event.respondWith(
-    stream(event.request, m[2], m[1] === 'save').catch(
+    stream(event.request, m[2], m[1] === 'save', u.searchParams.get('page')).catch(
       () => new Response('无法解密或文件已失效', { status: 404 }),
     ),
   );
 });
-async function stream(req, id, save) {
-  const local = await store('me');
+// Download navigations do not always provide a clientId. Ask the originating
+// page for a short-lived channel. No credential is stored in the worker or URL.
+async function channel(page, id, save) {
+  if (!page) {
+    // Older open clients can finish a transfer only while PIN protection is off.
+    const local = await store('me');
+    if (!local?.token || local.guard) throw Error();
+    return { local };
+  }
+  const clients = await self.clients.matchAll({ type: 'window' });
+  const ports = [];
+  try {
+    return await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(Error()), 4000);
+      for (const client of clients) {
+        const { port1, port2 } = new MessageChannel();
+        ports.push(port1);
+        port1.onmessage = ({ data }) => {
+          if (!data?.token) return;
+          clearTimeout(timeout);
+          port1.onmessage = null;
+          ports.splice(ports.indexOf(port1), 1);
+          resolve({ local: data, port: port1 });
+        };
+        client.postMessage({ kind: 'transfer', page, id, save }, [port2]);
+      }
+    });
+  } finally {
+    for (const port of ports) port.close();
+  }
+}
+async function stream(req, id, save, page) {
+  const { local, port } = await channel(page, id, save);
+  try {
+    const result = await response(req, id, save, local, port);
+    if (!result.ok) {
+      port?.postMessage({ error: true });
+      port?.close();
+    }
+    return result;
+  } catch (e) {
+    port?.postMessage({ error: true });
+    port?.close();
+    throw e;
+  }
+}
+async function response(req, id, save, local, port) {
   const [state, row] = await Promise.all(
     ['state', 'item/' + id].map((p) => api(p, { token: local.token })),
   );
@@ -51,15 +96,35 @@ async function stream(req, id, save) {
   if (range) headers['Content-Range'] = 'bytes ' + start + '-' + end + '/' + size;
   let i = Math.floor(start / CHUNK);
   const controller = new AbortController();
+  if (port) port.onmessage = () => controller.abort();
   const body = new ReadableStream({
     async pull(out) {
       const pos = i * CHUNK;
-      const data = await chunkData(local, row, key, i++, controller.signal);
-      out.enqueue(data.subarray(Math.max(0, start - pos), Math.min(CHUNK, end - pos + 1)));
-      if (pos + data.length > end) out.close();
+      try {
+        const data = await chunkData(local, row, key, i++, controller.signal);
+        out.enqueue(data.subarray(Math.max(0, start - pos), Math.min(CHUNK, end - pos + 1)));
+        const done = pos + data.length > end;
+        if (save)
+          port?.postMessage({
+            bytes: Math.min(pos + data.length, end + 1) - start,
+            total: end - start + 1,
+            done,
+          });
+        if (done) {
+          out.close();
+          if (!save) port?.postMessage({ done: true });
+          port?.close();
+        }
+      } catch (e) {
+        port?.postMessage({ error: true });
+        port?.close();
+        throw e;
+      }
     },
     cancel() {
       controller.abort();
+      port?.postMessage({ cancelled: true });
+      port?.close();
     },
   });
   return new Response(body, { status: range ? 206 : 200, headers });

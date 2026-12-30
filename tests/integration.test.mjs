@@ -180,6 +180,35 @@ test('private room lifecycle, storage, offline sync and revocation', async (t) =
         assert(!buf.includes(value), 'unexpected plaintext in ' + entry);
     }
   });
+  await t.test(
+    'retention: preview, owner only, persisted override, favorites and reset',
+    async () => {
+      const { DatabaseSync } = await import('node:sqlite');
+      const db = new DatabaseSync(join(root, 'store.sqlite'));
+      db.prepare('UPDATE posts SET time=?').run(Date.now() - 2 * 86400000);
+      db.close();
+      const change = { days: 1, previous: null, count: 1 };
+      await call(b, 'retention', change, 403);
+      await call(a, 'retention', { ...change, days: 0 }, 400);
+      await call(a, 'retention', { ...change, days: '1' }, 400);
+      assert.deepEqual(await call(a, 'retention', { days: 1, preview: true }), {
+        count: 1,
+        previous: null,
+      });
+      await call(a, 'retention', { ...change, count: 0 }, 409);
+      assert.equal((await call(a, 'list')).length, 2);
+      await call(a, 'retention', change);
+      await stop();
+      await launch();
+      assert.equal((await call(b, 'state')).days, 1);
+      assert.deepEqual(
+        (await call(b, 'list')).map((x) => x.id),
+        [file.id],
+      );
+      await call(a, 'retention', { days: null, previous: 1, count: 0 });
+      assert.equal((await call(a, 'state')).days, 7);
+    },
+  );
   await t.test('revocation rotates future keys, rejects old sessions and stale sends', async () => {
     await call(a, 'rotate', await rotate(a, [owner.member], ring.keys));
     await call(b, 'state', null, 401);

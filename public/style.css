@@ -542,7 +542,8 @@ header {
   width: min(236px, 62vw);
   display: block;
   margin: 0 auto 13px;
-  filter: var(--illustration) drop-shadow(0 9px 8px color-mix(in srgb, var(--accent) 14%, transparent));
+  filter: var(--illustration)
+    drop-shadow(0 9px 8px color-mix(in srgb, var(--accent) 14%, transparent));
 }
 .empty h2 {
   font-size: 20px;
@@ -1148,5 +1149,85 @@ textarea::placeholder {
 @media (max-width: 355px) {
   .swatches {
     grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+.preferences {
+  display: grid;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+  gap: 15px;
+}
+.preferences > div {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px;
+}
+.preferences svg {
+  color: var(--accent);
+}
+.preferences h3,
+.device-settings h3 {
+  font-size: 15px;
+}
+.preferences p,
+.preferences .sub,
+.device-settings p {
+  font-size: 13px;
+}
+.preferences .soft {
+  padding: 9px 13px;
+  font-size: 13px;
+}
+.instructions h3 {
+  margin: 0 0 4px;
+}
+.instructions p + h3 {
+  margin-top: 15px;
+}
+.image-name {
+  overflow-wrap: anywhere;
+}
+.thumb,
+.viewer img {
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+.job progress {
+  width: 100%;
+  display: block;
+  margin-top: 5px;
+}
+.job .state {
+  font-variant-numeric: tabular-nums;
+}
+#downloads:empty {
+  display: none;
+}
+#lockNow {
+  color: var(--accent);
+  margin-left: auto;
+}
+#lockNow:not([hidden]) + #search {
+  margin-left: 0;
+}
+@media (max-width: 740px) {
+  #lockNow {
+    width: 30px;
+  }
+  header:has(#lockNow:not([hidden])) #search {
+    flex: 1;
+    min-width: 0;
+  }
+  .job {
+    gap: 6px;
+    padding: 8px;
+  }
+  .preferences > div {
+    gap: 8px;
+  }
+  .preferences .soft {
+    padding: 9px 10px;
   }
 }

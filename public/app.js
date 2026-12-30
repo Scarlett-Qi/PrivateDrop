@@ -1,6 +1,7 @@
 import {
   api,
   store,
+  updateDevice,
   random,
   identity,
   invitation,
@@ -21,6 +22,8 @@ import {
   b64,
   digest,
 } from './core.js';
+import { protect, unlock } from './lock.js';
+import { mountInstall } from './install.js';
 import { paint } from './qr.js';
 import { icon } from './icons.js';
 
@@ -240,6 +243,7 @@ function waitApproval(pending) {
 function modal(html) {
   clearInterval(inviteTimer);
   panel.innerHTML = html;
+  dialog.scrollTop = 0;
   if (!dialog.open) dialog.showModal();
 }
 let ticketActive = false;
@@ -370,25 +374,93 @@ function devices(actions = false) {
     )
     .join('');
 }
+function retentionSettings() {
+  const current = state.retention;
+  const choices = [null, 1, 3, 7, 14, 30, 90]
+    .map(
+      (n) =>
+        '<option value="' +
+        (n ?? 'default') +
+        '" ' +
+        (current === n ? 'selected' : '') +
+        '>' +
+        (n === null ? '跟随服务器（' + state.defaultDays + ' 天）' : n + ' 天') +
+        '</option>',
+    )
+    .join('');
+  modal(
+    '<h2>自动清理</h2><p>所有设备共用。保留期从发送时开始，收藏的内容始终保留。取消收藏后，过期消息也会被清理。</p><label class="field">未收藏消息的保留时间<select id="days">' +
+      choices +
+      '</select></label><div class="row"><button class="soft" id="backSettings">返回</button><button id="applyDays" class="primary" disabled>下一步</button></div>',
+  );
+  click('backSettings', settings);
+  const days = () => ($('days').value === 'default' ? null : Number($('days').value));
+  $('days').onchange = () => {
+    $('applyDays').disabled = days() === current;
+  };
+  click('applyDays', async () => {
+    const next = days();
+    const { count, previous } = await post('retention', { days: next, preview: true });
+    if (!$('days') || !dialog.open) return;
+    ask(
+      '保留 ' + (next ?? state.defaultDays) + ' 天？',
+      count
+        ? '将从所有设备的对话中立即删除 ' + count + ' 条未收藏的过期消息及附件，无法撤销。'
+        : '新期限适用于现有及之后发送的消息。目前没有需要立即清理的内容。',
+      count ? '确认清理' : '确认修改',
+      async () => {
+        await post('retention', { days: next, count, previous });
+        await sync(true);
+      },
+      count > 0,
+    );
+  });
+}
+function installHelp() {
+  modal(
+    '<h2>添加到桌面</h2><p>请使用已经配对的浏览器打开当前网址。</p><div class="instructions"><h3>Android</h3><p>打开 Chrome 右上角的 ⋮ 菜单，选择「添加到主屏幕」，再选择「安装」或「创建快捷方式」。</p><h3>Windows 和 Linux</h3><p>在 Chrome 或 Edge 地址栏点安装图标，或从浏览器菜单中选择安装此网站。</p></div><p>若已安装，请直接从桌面打开。应用需要连接服务器才能收发消息。</p><button id="backSettings" class="soft">返回设置</button>',
+  );
+  click('backSettings', settings);
+}
 function settings() {
   rail(false);
   modal(
     '<h2>空间设置</h2><section id="appearance"></section>' +
-      '<section class="device-settings"><h3>设备与安全</h3><p>所有已配对设备共享一个对话框，消息和文件均在本机加密。</p></section><div>' +
-      devices(true) +
+      '<section class="preferences">' +
+      '<div>' +
+      icon('lock') +
+      '<div><h3>本机应用锁</h3><p>' +
+      (me.guard ? '已启用 · 闲置 5 分钟后锁定' : '使用 PIN 保护此浏览器') +
+      '</p></div><button class="soft" id="managePin">' +
+      (me.guard ? '管理' : '开启') +
+      '</button></div>' +
+      '<div>' +
+      icon('clock') +
+      '<div><h3>自动清理</h3><p>未收藏的消息保留 ' +
+      state.days +
+      ' 天</p></div>' +
+      (ring.members
+        ? '<button id="retention" class="soft">更改</button>'
+        : '<span class="sub">主设备管理</span>') +
       '</div>' +
+      '<div>' +
+      icon('desktop') +
+      '<div><h3>添加到桌面</h3><p>从桌面直接打开对话</p></div><button class="soft" id="installApp">安装方法</button></div></section>' +
+      '<section class="device-settings"><h3>已配对设备</h3><p>所有设备共享同一个加密对话。</p><div>' +
+      devices(true) +
+      '</div></section>' +
       (ring.members
         ? '<button class="soft" id="inviteMore">' + icon('plus') + '添加设备</button>'
         : '<p>添加或移除设备请在主设备上操作。</p>') +
-      '<p>未收藏的消息在 ' +
-      state.days +
-      ' 天后清理。收藏会一直保留，直到手动删除。当前已用 ' +
+      '<p>空间已用 ' +
       formatSize(state.usage) +
       ' / ' +
       formatSize(state.quota) +
-      '。</p>' +
-      '<p>只在你点击粘贴或主动发送时读取剪贴板。退出前请确认主设备恢复码已妥善保存。</p><button class="soft danger" id="forget">退出此浏览器</button>',
+      '。退出前请确认已保存主设备恢复码。</p><button class="soft danger" id="forget">退出此浏览器</button>',
   );
+  mountInstall(installHelp);
+  click('managePin', managePin);
+  if ($('retention')) click('retention', retentionSettings);
   window.mountAppearance($('appearance'));
   if ($('inviteMore')) click('inviteMore', addDevice);
   panel.querySelectorAll('[data-remove]').forEach(
@@ -414,17 +486,125 @@ function settings() {
     ),
   );
 }
-const sessions = 'BroadcastChannel' in globalThis ? new BroadcastChannel('privatedrop.session') : null;
+const sessions =
+  'BroadcastChannel' in globalThis ? new BroadcastChannel('privatedrop.session') : null;
+const streams = new Set();
+// Discard restored sessions, including tabs frozen before another tab enabled its lock.
+window.addEventListener('pageshow', (e) => {
+  if (e.persisted) leave();
+});
+let leaving = false;
+function leave(broadcast = false) {
+  if (leaving) return;
+  leaving = true;
+  if (broadcast) sessions?.postMessage('clear');
+  clearInterval(sync.timer);
+  clearInterval(inviteTimer);
+  for (const job of jobs) {
+    job.stop = true;
+    job.controller?.abort();
+  }
+  for (const port of streams) port.postMessage('stop');
+  streams.clear();
+  me = ring = state = null;
+  all = [];
+  document.body.replaceChildren();
+  location.replace('/');
+}
 if (sessions)
   sessions.onmessage = (e) => {
-    if (e.data === 'clear') location.replace('/');
+    if (e.data === 'clear') leave();
   };
 async function forget() {
   await store('me', null);
   await store('waiting', null);
   await store('resume', null);
-  sessions?.postMessage('clear');
-  location.replace('/');
+  leave(true);
+}
+const pinField = (id, title) =>
+  '<label>' +
+  title +
+  '<input type="password" id="' +
+  id +
+  '" inputmode="numeric" autocomplete="off" required minlength="6" maxlength="12" pattern="[0-9]{6,12}" placeholder="6 至 12 位数字"></label>';
+function managePin() {
+  const enabled = !!me.guard;
+  modal(
+    '<h2>本机应用锁</h2><p>只保护这个浏览器。重新打开或闲置 5 分钟后需要 PIN，锁定会中断传输并清空未发送的草稿。</p>' +
+      '<form id="form" class="form">' +
+      (enabled ? pinField('oldPin', '当前 PIN') : '') +
+      pinField('newPin', enabled ? '新 PIN' : '设置 PIN') +
+      pinField('repeatPin', '确认新 PIN') +
+      '<p>请先保管好主设备恢复码。忘记 PIN 后需退出并重新配对或恢复。</p>' +
+      '<button type="submit" class="primary">' +
+      (enabled ? '更改 PIN 并锁定' : '启用并锁定') +
+      '</button>' +
+      (enabled
+        ? '<button type="button" class="soft danger" id="disablePin">验证当前 PIN 并关闭应用锁</button>'
+        : '') +
+      '</form>',
+  );
+  const verify = async () => {
+    if (enabled) await unlock(me, $('oldPin').value);
+  };
+  if (enabled)
+    click('disablePin', async () => {
+      await verify();
+      const { id, key, token, v } = me;
+      await updateDevice(me, { id, key, token, v });
+      leave(true);
+    });
+  form(async () => {
+    const pin = $('newPin').value;
+    if (pin !== $('repeatPin').value) throw Error('两次输入的 PIN 不一致');
+    await verify();
+    await updateDevice(me, await protect(me, pin));
+    leave(true);
+  });
+}
+function pinScreen(saved) {
+  show(
+    head('私人空间已锁定', '输入这台设备的 PIN 继续。') +
+      '<form id="form" class="form">' +
+      pinField('pin', '本机 PIN') +
+      '<button class="primary" type="submit">解锁</button><button id="forgotPin" type="button" class="link">忘记 PIN？</button></form>',
+  );
+  click('forgotPin', () =>
+    ask(
+      '退出并清除本机配对？',
+      '仅清除此浏览器的凭据和续传记录。主设备需要原恢复码，其他设备需要重新配对。服务器内容会保留。',
+      '清除本机配对',
+      forget,
+      true,
+    ),
+  );
+  form(async () => {
+    const value = $('pin').value;
+    $('pin').value = '';
+    const active = await unlock(saved, value);
+    const latest = await store('me');
+    if (!latest || latest.guard?.box !== saved.guard.box) return leave();
+    me = active;
+    me.v = latest.v;
+    $('notice').hidden = true;
+    gate.replaceChildren();
+    await openSpace().catch(startFailure);
+  });
+}
+function armLock() {
+  const delay = 300000;
+  let last = Date.now();
+  const check = (activity = false) => {
+    if (Date.now() - last >= delay) return leave();
+    if (activity) last = Date.now();
+  };
+  for (const event of ['pointerdown', 'keydown', 'wheel', 'touchmove'])
+    document.addEventListener(event, () => check(true), { capture: true, passive: true });
+  document.addEventListener('visibilitychange', () => check());
+  window.addEventListener('pageshow', () => check());
+  setInterval(() => check(), 1000);
+  $('lockNow').hidden = false;
+  click('lockNow', () => leave(true));
 }
 function rail(open) {
   $('shell').classList.toggle('expanded', open);
@@ -495,7 +675,7 @@ async function sync(force = false) {
     if (!state || !ring || state.v !== s.v) {
       ring = await readRing(me, s);
       me.v = s.v;
-      await store('me', me);
+      await updateDevice(me);
       $('roster').innerHTML = devices();
       $('qty').textContent = Object.keys(ring.names).length;
       $('invite').hidden = !ring.members;
@@ -574,10 +754,86 @@ const action = (a, title, ico, text = '', klass = '') =>
   icon(ico) +
   text +
   '</button>';
+const pageId = random(16);
+const mediaPath = (kind, id) => '/local/' + kind + '/' + id + '?page=' + pageId;
+function rate(bytes, start) {
+  const seconds = (performance.now() - start) / 1000;
+  return bytes > 0 && seconds > 0 ? ' · ' + formatSize(Math.round(bytes / seconds)) + '/s' : '';
+}
+function downloadMeter(m) {
+  const el = document.createElement('div');
+  el.className = 'job';
+  el.innerHTML =
+    icon('download') +
+    '<div class="cut">' +
+    esc(m.data.file.name) +
+    '<progress max="100" value="0"></progress></div><span class="state">准备下载</span>';
+  $('downloads').append(el);
+  const start = performance.now();
+  return ({ bytes, total, done, error, cancelled }) => {
+    if (error || cancelled) {
+      el.remove();
+      if (error) say('下载中断，请检查网络后重试');
+      return;
+    }
+    const percent = done ? 100 : Math.min(99, Math.floor((bytes * 100) / total));
+    el.querySelector('progress').value = percent;
+    el.querySelector('.state').textContent = percent + '%' + rate(bytes, start);
+    if (done) setTimeout(() => el.remove(), 1400);
+  };
+}
+navigator.serviceWorker?.addEventListener('message', (e) => {
+  if (
+    e.source !== navigator.serviceWorker.controller ||
+    e.data?.kind !== 'transfer' ||
+    e.data.page !== pageId ||
+    !ring ||
+    !me?.token ||
+    leaving
+  )
+    return;
+  const m = all.find((m) => m.id === e.data.id);
+  if (!m?.data.file) return;
+  const port = e.ports[0];
+  const update = e.data.save ? downloadMeter(m) : null;
+  streams.add(port);
+  port.onmessage = ({ data }) => {
+    if (!leaving) update?.(data);
+    if (data.error || data.cancelled || data.done) {
+      streams.delete(port);
+      port.close();
+    }
+  };
+  port.postMessage({ id: me.id, key: me.key, v: me.v, token: me.token });
+});
+function transferChunk(path, cipher, signal, onProgress) {
+  // XHR supplies upload progress within a 4 MiB chunk. Only ciphertext leaves the page.
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', '/api/' + path);
+    xhr.setRequestHeader('Authorization', 'Bearer ' + me.token);
+    xhr.setRequestHeader('X-Private-Drop', '1');
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.responseType = 'json';
+    xhr.timeout = 120000;
+    const abort = () => xhr.abort();
+    signal.addEventListener('abort', abort, { once: true });
+    xhr.onloadend = () => signal.removeEventListener('abort', abort);
+    xhr.upload.onprogress = (e) => onProgress(e.loaded / cipher.length);
+    xhr.onabort = () => reject(Error('已暂停'));
+    xhr.ontimeout = xhr.onerror = () => reject(Error('连接中断，请重试'));
+    xhr.onload = () => {
+      if (xhr.status === 200 && xhr.response?.ok) return resolve();
+      reject(Object.assign(Error(xhr.response?.error || '上传未完成'), { status: xhr.status }));
+    };
+    xhr.send(cipher);
+  });
+}
+
 function card(m) {
   const { file: f, text, name, bad } = m.data;
   const kind = f && fileKind(f),
-    path = '/local/view/' + m.id;
+    path = mediaPath('view', m.id);
   const preview =
     kind === 'image' && streamReady && m.size <= 24 * 1024 * 1024
       ? '<img class="thumb" src="' + path + '" alt="图片预览" loading="lazy">'
@@ -692,12 +948,16 @@ function render(bottom = false) {
 }
 $('search').querySelector('input').oninput = () => render(true);
 
-async function smallBlob(m) {
+async function smallBlob(m, update) {
   if (m.size > 96 * 1024 * 1024)
     throw Error('大文件需要浏览器流式下载支持，请在 Chrome 或 Edge 中通过 HTTPS 重新打开');
   const parts = [],
     key = await aes(m.data.file.key);
-  for (let i = 0; i < Math.ceil(m.size / CHUNK); i++) parts.push(await chunkData(me, m, key, i));
+  for (let i = 0; i < Math.ceil(m.size / CHUNK); i++) {
+    parts.push(await chunkData(me, m, key, i));
+    const bytes = Math.min((i + 1) * CHUNK, m.size);
+    update?.({ bytes, total: m.size, done: bytes === m.size });
+  }
   return new Blob(parts, { type: previewType(m.data.file.type) });
 }
 async function saveFile(m) {
@@ -705,15 +965,88 @@ async function saveFile(m) {
   // Let the service worker respond to a navigation with Content-Disposition.
   // Chrome can bypass the worker for links bearing a download attribute.
   if (!streamReady) a.download = m.data.file.name;
-  if (streamReady) a.href = '/local/save/' + m.id;
+  if (streamReady) a.href = mediaPath('save', m.id);
   else {
-    a.href = URL.createObjectURL(await smallBlob(m));
+    const update = downloadMeter(m);
+    try {
+      a.href = URL.createObjectURL(await smallBlob(m, update));
+    } catch (e) {
+      update({ cancelled: true });
+      throw e;
+    }
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   }
   document.body.append(a);
   a.click();
   a.remove();
 }
+// Let scrolling cancel a press. Opening a sheet avoids accidental downloads.
+// Some touch browsers synthesize a click at release, now over the sheet.
+let heldImage = false;
+document.addEventListener(
+  'pointerdown',
+  () => {
+    heldImage = false;
+  },
+  true,
+);
+document.addEventListener(
+  'click',
+  (event) => {
+    if (!heldImage || !event.detail) return;
+    heldImage = false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  },
+  true,
+);
+function enableImageActions(host, find) {
+  let timer, press;
+  const cancel = () => {
+    clearTimeout(timer);
+    press = null;
+  };
+  host.addEventListener('pointerdown', (e) => {
+    cancel();
+    const img = e.target.closest('img');
+    if (!img || !e.isPrimary || e.pointerType === 'mouse') return;
+    const m = find(img);
+    if (!m) return;
+    press = { x: e.clientX, y: e.clientY };
+    timer = setTimeout(() => {
+      cancel();
+      if (!img.isConnected || leaving) return;
+      heldImage = true;
+      modal(
+        '<h2>图片操作</h2><p class="image-name">' +
+          esc(m.data.file.name) +
+          ' · ' +
+          formatSize(m.size) +
+          '</p><button class="primary" id="saveOriginal">' +
+          icon('download') +
+          '保存原图</button><button class="soft" id="copyOriginal">' +
+          icon('copy') +
+          '复制图片</button><button id="cancelImage" class="link">取消</button>',
+      );
+      click('saveOriginal', async () => {
+        await saveFile(m);
+        close();
+      });
+      click('copyOriginal', () => imageCopy(m));
+      click('cancelImage', close);
+    }, 550);
+  });
+  host.addEventListener('pointermove', (e) => {
+    if (press && Math.hypot(press.x - e.clientX, press.y - e.clientY) > 10) cancel();
+  });
+  for (const event of ['pointerup', 'pointercancel', 'pointerleave'])
+    host.addEventListener(event, cancel);
+  host.addEventListener('contextmenu', (e) => {
+    if (e.target.closest('img') && (press || e.pointerType === 'touch')) e.preventDefault();
+  });
+}
+enableImageActions($('feed'), (img) => all.find((m) => m.id === img.closest('.post')?.dataset.id));
+
 async function view(m) {
   const f = m.data.file,
     kind = fileKind(f);
@@ -738,7 +1071,8 @@ async function view(m) {
     if ($('view')) $('view').textContent = '无法预览，请下载文件或检查网络与设备授权。';
   };
   $('view').append(media);
-  media.src = streamReady ? '/local/view/' + m.id : URL.createObjectURL(await smallBlob(m));
+  if (kind === 'image') enableImageActions($('view'), () => m);
+  media.src = streamReady ? mediaPath('view', m.id) : URL.createObjectURL(await smallBlob(m));
   if (media.src.startsWith('blob:'))
     dialog.addEventListener('close', () => URL.revokeObjectURL(media.src), { once: true });
 }
@@ -817,7 +1151,9 @@ function drawJobs() {
         icon('file') +
         '<div class="cut">' +
         esc(j.file.name) +
-        (j.progress ? '<progress max="100" value="' + j.progress + '"></progress>' : '') +
+        (j.stage === 'uploading' || j.progress
+          ? '<progress max="100" value="' + (j.progress || 0) + '"></progress>'
+          : '') +
         '</div><span class="state">' +
         esc(j.status) +
         '</span>' +
@@ -934,6 +1270,17 @@ async function upload(j) {
   const have = new Set((await post('start', meta)).parts);
   const key = await aes(j.raw);
   const n = Math.ceil(file.size / CHUNK);
+  const started = performance.now();
+  let sent = 0;
+  const progress = (total, transferred) => {
+    if (leaving || j.stop) return;
+    j.progress = Math.min(99, Math.floor((100 * total) / file.size));
+    j.status = j.progress + '%' + rate(transferred, started);
+    const row = $('jobs').children[jobs.indexOf(j)];
+    if (!row) return;
+    row.querySelector('progress').value = j.progress;
+    row.querySelector('.state').textContent = j.status;
+  };
   for (let i = 0; i < n; i++) {
     if (j.stop) throw Error('已暂停');
     const data = await file.slice(i * CHUNK, (i + 1) * CHUNK).arrayBuffer();
@@ -948,10 +1295,10 @@ async function upload(j) {
         if (j.stop) throw Error('已暂停');
         j.controller = new AbortController();
         try {
-          await req('blob/' + j.id + '/' + i, {
-            body: cipher,
-            signal: AbortSignal.any([j.controller.signal, AbortSignal.timeout(120000)]),
+          await transferChunk('blob/' + j.id + '/' + i, cipher, j.controller.signal, (fraction) => {
+            progress(i * CHUNK + fraction * data.byteLength, sent + fraction * data.byteLength);
           });
+          sent += data.byteLength;
           break;
         } catch (e) {
           if (j.stop || trial === 2 || (e.status && e.status < 500)) throw e;
@@ -961,11 +1308,11 @@ async function upload(j) {
         }
       }
     }
-    j.progress = Math.round((100 * (i + 1)) / n);
-    j.status = j.progress + '%';
-    drawJobs();
+    progress(Math.min(file.size, (i + 1) * CHUNK), sent);
   }
   if (j.stop) throw Error('已暂停');
+  j.status = '正在发送';
+  drawJobs();
   const name = file.name
     .replace(/[\u0000-\u001f\u007f\\/\u202a-\u202e\u2066-\u2069]/g, '_')
     .slice(0, 240);
@@ -1053,7 +1400,9 @@ click('paste', async () => {
       const type = i.types.find((t) => t.startsWith('image/'));
       if (type)
         return queue([
-          new File([await i.getType(type)], '截图-' + Date.now() + '.' + type.split('/')[1], { type }),
+          new File([await i.getType(type)], '截图-' + Date.now() + '.' + type.split('/')[1], {
+            type,
+          }),
         ]);
     }
     say('没有可粘贴的文字或图片');
@@ -1089,27 +1438,37 @@ async function start() {
     throw Error('请使用独立的 HTTPS 域名，或在本机通过 localhost 访问。');
   if ('serviceWorker' in navigator) {
     try {
-      await navigator.serviceWorker.register('/sw.js', { type: 'module', updateViaCache: 'none' });
+      await navigator.serviceWorker.register('/sw.js?v=3', {
+        type: 'module',
+        updateViaCache: 'none',
+      });
       await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(r, 2500))]);
-      streamReady = !!navigator.serviceWorker.controller;
+      streamReady = !!navigator.serviceWorker.controller?.scriptURL.endsWith('/sw.js?v=3');
       navigator.serviceWorker.oncontrollerchange = () => {
-        streamReady = true;
+        streamReady = !!navigator.serviceWorker.controller?.scriptURL.endsWith('/sw.js?v=3');
         if (ring) render(false);
       };
     } catch {}
   }
+  const saved = await store('me');
+  if (saved?.guard) return pinScreen(saved);
   const info = await api('info');
-  me = await store('me');
+  me = saved;
   if (!info.ready) return setup();
   const waiting = await store('waiting');
   if (!me && waiting && !codeInLink) return waitApproval(waiting);
   if (!me) return join(false, codeInLink);
-  $('splash').hidden = true;
+  return openSpace();
+}
+async function openSpace() {
+  if (me.guard) armLock();
   $('gate').hidden = true;
-  $('shell').hidden = false;
-  switchTab(0);
+  $('splash').hidden = false;
   await sync(true);
   if (!ring) return;
+  $('splash').hidden = true;
+  $('shell').hidden = false;
+  switchTab(0);
   sizes();
   await resumeHint();
   sync.timer = setInterval(() => {
@@ -1125,7 +1484,10 @@ async function start() {
   if (!streamReady) say('未启用流式下载，大文件请使用新版 Chrome 或 Edge');
   if (codeInLink) say('当前浏览器已配对，无需重复添加');
 }
-start().catch((e) => {
-  show(head('暂时无法打开', esc(explain(e))) + '<button class="primary" id="reload">重新连接</button>');
+function startFailure(e) {
+  show(
+    head('暂时无法打开', esc(explain(e))) + '<button class="primary" id="reload">重新连接</button>',
+  );
   click('reload', () => location.reload());
-});
+}
+start().catch(startFailure);
