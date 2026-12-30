@@ -1,6 +1,6 @@
 services:
   app:
-    image: privatedrop:0.1.0
+    image: privatedrop:0.2.0
     pull_policy: never
     restart: unless-stopped
     ports:

@@ -373,7 +373,8 @@ function devices(actions = false) {
 function settings() {
   rail(false);
   modal(
-    '<h2>设备与安全</h2><p>所有已配对设备共享一个对话框。文字、文件名和文件内容在本机加密。</p><div>' +
+    '<h2>空间设置</h2><section id="appearance"></section>' +
+      '<section class="device-settings"><h3>设备与安全</h3><p>所有已配对设备共享一个对话框，消息和文件均在本机加密。</p></section><div>' +
       devices(true) +
       '</div>' +
       (ring.members
@@ -388,6 +389,7 @@ function settings() {
       '。</p>' +
       '<p>只在你点击粘贴或主动发送时读取剪贴板。退出前请确认主设备恢复码已妥善保存。</p><button class="soft danger" id="forget">退出此浏览器</button>',
   );
+  window.mountAppearance($('appearance'));
   if ($('inviteMore')) click('inviteMore', addDevice);
   panel.querySelectorAll('[data-remove]').forEach(
     (btn) =>

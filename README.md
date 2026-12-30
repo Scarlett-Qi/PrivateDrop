@@ -1,8 +1,8 @@
-# PrivateDrop 0.1.0 · 私人传输助手
+# PrivateDrop 0.2.0 · 私人传输助手
 
-一个人、一个对话框。把文字、原图、视频或其他文件发进来，所有已配对的设备都能查看。离线设备在重新打开应用后补收保留期内的消息。首版是自托管的可安装网页应用（PWA），适用于新版 Android Chrome、Windows Chrome/Edge、Linux Chrome/Chromium。没有 APK、EXE 或后台剪贴板监听服务。
+一个人、一个对话框。把文字、原图、视频或其他文件发进来，所有已配对的设备都能查看。离线设备在重新打开应用后补收保留期内的消息。当前版本是自托管的可安装网页应用（PWA），适用于新版 Android Chrome、Windows Chrome/Edge、Linux Chrome/Chromium。没有 APK、EXE 或后台剪贴板监听服务。
 
-**先看安全边界。** 加密和解密在客户端进行。正常运行的服务端只保存密文和必要的元数据。服务器也是网页代码的分发者，能修改网页的管理员或被攻陷的反代有能力投放恶意客户端。首版未经独立安全审计，请先用普通文件试用。详细说明见 [SECURITY.md](SECURITY.md)。
+**先看安全边界。** 加密和解密在客户端进行。正常运行的服务端只保存密文和必要的元数据。服务器也是网页代码的分发者，能修改网页的管理员或被攻陷的反代有能力投放恶意客户端。当前版本未经独立安全审计，请先用普通文件试用。详细说明见 [SECURITY.md](SECURITY.md)。
 
 ## 1　Ubuntu 安装
 
@@ -21,7 +21,7 @@ curl -fsS http://127.0.0.1:18790/healthz
 如果手头已有包含镜像的离线部署包，可以改用以下命令。
 
 ```bash
-unzip PrivateDrop-0.1.0.zip
+unzip PrivateDrop-0.2.0.zip
 cd PrivateDrop
 sh install.sh
 docker compose ps
@@ -34,7 +34,7 @@ curl -fsS http://127.0.0.1:18790/healthz
 
 ### Portainer 可选路径
 
-只选一种管理方式，避免为同一服务重复建立 Stack。使用 Portainer 管理时，先在目标主机执行 `docker load -i privatedrop-amd64.tar.gz`，或在 Images 中导入镜像。确认本地镜像名称为 `privatedrop:0.1.0`。在 Stacks → Add stack 中把名称设为 `privatedrop`，粘贴本包的 compose.yaml，保留本地镜像策略并部署。随后进入该容器 Console，选择 /bin/sh，执行 `cat /data/setup-code`。本例适用于 Docker Standalone，未针对 Swarm 配置。
+只选一种管理方式，避免为同一服务重复建立 Stack。使用 Portainer 管理时，先在目标主机执行 `docker load -i privatedrop-amd64.tar.gz`，或在 Images 中导入镜像。确认本地镜像名称为 `privatedrop:0.2.0`。在 Stacks → Add stack 中把名称设为 `privatedrop`，粘贴本包的 compose.yaml，保留本地镜像策略并部署。随后进入该容器 Console，选择 /bin/sh，执行 `cat /data/setup-code`。本例适用于 Docker Standalone，未针对 Swarm 配置。
 
 ## 2　让手机能安全访问
 
@@ -68,14 +68,18 @@ docker compose -f compose.yaml -f tunnel.example.yaml up -d
 
 ## 4　日常使用
 
+**切换主题**　打开「空间设置」就能选松石绿、海洋蓝、鸢尾紫、玫瑰粉、琥珀橙或石墨灰。手机端先点左上角菜单。显示模式可选浅色、深色或跟随系统。点选即生效，每个浏览器独立保存，同一浏览器的同源标签页会同步切换。主题设置不上传。
+
 - **文字和剪贴板**　粘贴到输入区，检查后发送。桌面 Enter 发送，Shift + Enter 换行。另一端点「复制」。桌面可直接粘贴截图。浏览器拒绝剪贴板权限时可手动粘贴。应用不持续监控系统剪贴板。
 - **原图与视频**　点击图片按钮、回形针或拖放文件，确认后点发送。图片可预览，支持的影片可按范围解密播放。若浏览器不支持某种编码，下载原文件播放。小于等于 24 MiB 的受支持图片会随滚动尝试加载原图预览，使用移动数据时请留意流量。
 - **上传恢复**　按 4 MiB 切块，支持暂停、重试。重开页面时可重新选择同一个原文件，核对已传分块后继续。每个浏览器只保留最近一份未完成上传的恢复记录。未完成的服务器分块在约 24 小时无进展后清理。添加或移除设备会使待传任务失效，请先完成正在进行的传输。
 - **消息清理**　默认保留 7 天，收藏不参与自动清理。取消收藏后，已过期消息可能很快被清除。删除在所有设备上生效，无法撤销已下载或复制的副本。搜索仅在当前已加载内容中进行，可向上加载更早记录。
 - **设备丢失**　在主设备「空间设置」中移除普通设备。退出此浏览器只清本机凭据，不等于撤销。主设备恢复使用同一身份，不会让原主设备失效。主设备或恢复码可能泄露时，应停用旧空间，换全新数据卷建立新空间，重新配对。
-- **后台限制**　页面在前台时约每 2.2 秒检查更新。关闭应用、系统冻结网页或手机锁屏时不保证实时到达、大文件持续上传或后台通知。对方已发出的消息可在联网后补收。首版没有原生系统分享目标或后台同步代理。流式下载需要 Service Worker，无法启用时下载上限为 96 MiB。优先用新版 Chrome 或 Edge。
+- **后台限制**　页面在前台时约每 2.2 秒检查更新。关闭应用、系统冻结网页或手机锁屏时不保证实时到达、大文件持续上传或后台通知。对方已发出的消息可在联网后补收。当前版本没有原生系统分享目标或后台同步代理。流式下载需要 Service Worker，无法启用时下载上限为 96 MiB。优先用新版 Chrome 或 Edge。
 
 ## 5　容量、升级与备份
+
+从 0.1.0 升级时，请先备份数据卷和原有配置。保持原 Compose 项目名、数据卷名、端口、环境变量和域名。用新版安装包中的镜像或本地构建的镜像替换旧版，将原有 Compose 的镜像标签改为 `privatedrop:0.2.0`，更新原 Stack 或执行 `docker compose up -d`。启动后刷新页面。无需重新配对。
 
 编辑 compose.yaml 的 KEEP_DAYS（默认 7）和 QUOTA_GIB（默认 20），随后执行 `docker compose up -d`。配额统计已上传的文件长度、待传文件预留量和消息密文，未计入 SQLite、分块封装、日志和备份开销，请预留磁盘空间。数据在命名卷 data 中，保持 Compose 项目名不变。镜像只读，容器不需要宿主机目录或 Docker socket 权限。
 
@@ -101,3 +105,5 @@ tar -tzf privatedrop-backup.tar.gz
 ## 界面预览
 
 [桌面对话框](preview/desktop.png) · [手机布局](preview/phone.png) · [首次进入](preview/start.png)
+
+[手机主题设置](preview/mobile-colors.png) · [鸢尾紫深色模式](preview/violet.png)
