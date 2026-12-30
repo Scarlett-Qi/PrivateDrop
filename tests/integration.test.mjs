@@ -24,6 +24,7 @@ import {
   partLabel,
   CHUNK,
 } from '../public/core.js';
+import { readProfiles, writeProfile, profileId, resolveIcon } from '../public/profiles.js';
 const server = fileURLToPath(new URL('../server.mjs', import.meta.url));
 const root = mkdtempSync(join(tmpdir(), 'privatedrop-test-'));
 let child, base;
@@ -119,6 +120,47 @@ test('private room lifecycle, storage, offline sync and revocation', async (t) =
     assert(!mobile.members);
     assert.equal(ring.members.length, 2);
   });
+  const mobileLabel = { name: 'PROFILE-私密平板', icon: 'tablet' };
+  const desktopLabel = { name: 'PROFILE-私密工作站', icon: 'laptop' };
+  await t.test(
+    'encrypted device profiles, editing rights, conflict and invalid metadata',
+    async () => {
+      const before = await call(b, 'state');
+      const own = await writeProfile(ring, before, b.id, mobileLabel);
+      const admin = await writeProfile(ring, before, a.id, desktopLabel);
+      assert(!JSON.stringify(own).includes(mobileLabel.name));
+      assert(!JSON.stringify(own).includes(mobileLabel.icon));
+      await call(null, 'profile', own, 401);
+      await call(b, 'profile', admin, 403);
+      await call(b, 'profile', { ...admin, target: b.id }, 409);
+      await call(a, 'profile', { ...own, target: random(16) }, 404);
+      await call(a, 'profile', { ...own, box: 'too small' }, 400);
+      await call(b, 'profile', own);
+      await call(a, 'profile', own, 409);
+      await call(a, 'profile', admin);
+      const after = await call(a, 'state?r=' + before.r);
+      assert.equal(after.v, before.v);
+      assert.equal((await call(b, 'state')).box, before.box);
+      assert.equal(after.profiles.length, 2);
+      const map = await readProfiles(ring, after);
+      assert.deepEqual(map.get(a.id), desktopLabel);
+      assert.deepEqual(map.get(b.id), mobileLabel);
+      assert.equal(
+        (await readProfiles(ring, { profiles: [{ ...own, n: 2 }] })).get(b.id).invalid,
+        true,
+      );
+      assert.equal(
+        (await readProfiles(ring, { profiles: [{ ...own, id: a.id }] })).get(a.id).invalid,
+        true,
+      );
+      assert.equal(resolveIcon('我的平板', 'auto'), 'tablet');
+      assert.equal(resolveIcon('办公室手机', 'desktop'), 'desktop');
+      for (const name of ['   ', '设备'.repeat(16), 'test\nnew']) {
+        await assert.rejects(writeProfile(ring, after, b.id, { name, icon: 'auto' }));
+      }
+      await assert.rejects(writeProfile(ring, after, b.id, { name: 'ok', icon: 'bogus' }));
+    },
+  );
   const file = { id: random(16), author: b.id, v: 2, size: CHUNK + 45 },
     fileKey = random(),
     key = await aes(fileKey);
@@ -140,11 +182,21 @@ test('private room lifecycle, storage, offline sync and revocation', async (t) =
       await call(b, 'blob/' + file.id + '/' + i, part);
       if (i === 0) {
         await call(b, 'send', mail, 409);
+        const pending = await call(a, 'state');
+        await call(
+          a,
+          'profile',
+          await writeProfile(ring, pending, b.id, { name: '另一个名字', icon: 'server' }),
+        );
+        assert.equal((await call(b, 'state')).v, file.v);
         await stop();
         await launch();
         assert.deepEqual((await call(b, 'start', file)).parts, [0]);
       }
     }
+    const resumed = await call(b, 'state');
+    assert.equal((await readProfiles(ring, resumed)).get(b.id).icon, 'server');
+    await call(b, 'profile', await writeProfile(ring, resumed, b.id, mobileLabel));
     await call(b, 'send', mail);
     await call(b, 'send', mail);
     const stored = await call(a, 'item/' + file.id),
@@ -173,6 +225,9 @@ test('private room lifecycle, storage, offline sync and revocation', async (t) =
         seed,
         fileKey,
         'PRIVATE-DATA-FILE',
+        mobileLabel.name,
+        desktopLabel.name,
+        '另一个名字',
         owner.member.name,
         phone.member.name,
         ...Object.values(ring.keys),
@@ -241,6 +296,7 @@ test('private room lifecycle, storage, offline sync and revocation', async (t) =
       const early = await call(a, 'transfer/start', start);
       await call(a, 'transfer/start', start, 409);
       await call(peer, 'transfer/cancel', early, 403);
+      await call(a, 'profile', await writeProfile(ring, state, b.id, mobileLabel), 409);
       await call(b, 'transfer/cancel', early);
       await call(b, 'transfer/accept', early, 410);
       const again = await call(a, 'transfer/start', start);
@@ -299,6 +355,22 @@ test('private room lifecycle, storage, offline sync and revocation', async (t) =
       const ownerRing = await readRing(next, after);
       assert(!ownerRing.members.find((m) => m.id === next.id).raw);
       assert.equal(ownerRing.members.length, 3);
+      assert.equal(profileId(after, next.id), b.id);
+      assert.equal(profileId(after, former.id), a.id);
+      const labels = await readProfiles(ownerRing, after);
+      assert.deepEqual(labels.get(profileId(after, next.id)), mobileLabel);
+      assert.deepEqual(labels.get(profileId(after, former.id)), desktopLabel);
+      const changed = await writeProfile(ownerRing, after, next.id, {
+        name: '新主设备',
+        icon: 'phone',
+      });
+      await call(former, 'profile', changed, 403);
+      await call(next, 'profile', changed);
+      const updated = await call(peer, 'state');
+      assert.equal(
+        (await readProfiles(ownerRing, updated)).get(profileId(updated, file.author)).name,
+        '新主设备',
+      );
       assert(!ring.keys[after.v]);
       for (const dev of [peer, former, next]) {
         const s = await call(dev, 'state');
@@ -328,6 +400,11 @@ test('private room lifecycle, storage, offline sync and revocation', async (t) =
       );
       await call(former, 'state', null, 401);
       const latest = await call(next, 'state');
+      await call(former, 'profile', changed, 401);
+      const latestRing = await readRing(next, latest);
+      const retired = { id: b.id, auth: random(), raw: random(), name: 'retired' };
+      const replay = await rotate(next, [...latestRing.members, retired], latestRing.keys);
+      await call(next, 'rotate', replay, 409);
       await call(former, 'blob/' + file.id + '/0', null, 401);
       await call(next, 'send', { ...row }, 409);
       assert(!ownerRing.keys[latest.v]);

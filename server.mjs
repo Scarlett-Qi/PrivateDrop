@@ -37,6 +37,8 @@ if (
 const db = new DatabaseSync(join(root, 'store.sqlite'));
 db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=3000;
 CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY, auth TEXT UNIQUE, owner INTEGER, box TEXT);
+CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY, v INTEGER NOT NULL, n INTEGER NOT NULL, box TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS profile_links(author TEXT PRIMARY KEY, profile TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS retention(singleton INTEGER PRIMARY KEY CHECK(singleton=1),days INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(v INTEGER);
 INSERT INTO settings SELECT 0 WHERE NOT EXISTS(SELECT 1 FROM settings);
@@ -82,8 +84,31 @@ function activeTransfer() {
   if (run('DELETE FROM handoff WHERE expires<=?', Date.now()).changes) changed();
   return one('SELECT * FROM handoff');
 }
+// Map replacement identities to the same display profile. Never use a display
+// profile for authorization: requests must carry the current device credential.
+const profileId = (id) =>
+  one('SELECT profile FROM profile_links WHERE author=?', id)?.profile ?? id;
+// A fresh credential must not inherit another identity's retained messages
+// or display profile through a reused historical author ID.
+const reservedAuthor = (id) =>
+  !!one(
+    'SELECT 1 FROM profile_links WHERE author=? OR profile=? UNION ALL SELECT 1 FROM profiles WHERE id=? UNION ALL SELECT 1 FROM posts WHERE author=? LIMIT 1',
+    id,
+    id,
+    id,
+    id,
+  );
+function linkProfile(previous, next) {
+  run('INSERT INTO profile_links VALUES(?,?)', next, profileId(previous));
+}
 function clean(t = Date.now()) {
   activeTransfer();
+  // Removed devices keep their last label only while their messages remain.
+  run(
+    `DELETE FROM profile_links WHERE author NOT IN (SELECT id FROM devices UNION SELECT author FROM posts)`,
+  );
+  run(`DELETE FROM profiles WHERE id NOT IN
+    (SELECT id FROM devices UNION SELECT author FROM posts UNION SELECT profile FROM profile_links)`);
   run('DELETE FROM invite WHERE expires<=?', t);
   const expired = rows(
     'SELECT id FROM posts WHERE star=0 AND time<? UNION SELECT id FROM drafts WHERE time<?',
@@ -246,6 +271,13 @@ async function handle(req, res) {
       v: ver(),
       r: revision,
       owner: !!me.owner,
+      profiles: rows('SELECT id,v,n,box FROM profiles ORDER BY id'),
+      profileIds: Object.fromEntries(
+        rows('SELECT author,profile FROM profile_links ORDER BY author').map((r) => [
+          r.author,
+          r.profile,
+        ]),
+      ),
       ownerId: one('SELECT id FROM devices WHERE owner=1').id,
       wrap: one('SELECT wrap FROM ownerwrap WHERE id=?', me.id)?.wrap,
       transfer:
@@ -269,6 +301,24 @@ async function handle(req, res) {
       retention: retention(),
       latest: one('SELECT max(seq) AS n FROM posts').n || 0,
     });
+  }
+  if (path === 'POST /api/profile') {
+    check(
+      validId(b.target) &&
+        validId(b.id) &&
+        envelope(b.box, 1024) &&
+        Number.isSafeInteger(b.n) &&
+        b.n > 0,
+    );
+    check(me.owner || me.id === b.target, 403, '普通设备只能编辑本机');
+    check(one('SELECT 1 FROM devices WHERE id=?', b.target), 404, '该设备已移除');
+    check(!activeTransfer(), 409, '请在主设备转让结束后再编辑');
+    check(b.v === ver() && b.id === profileId(b.target), 409, '设备列表已更新，请重新打开编辑窗口');
+    const n = one('SELECT n FROM profiles WHERE id=?', b.id)?.n ?? 0;
+    check(b.n === n + 1, 409, '另一台设备已修改资料，请重新打开编辑窗口');
+    run('INSERT OR REPLACE INTO profiles VALUES(?,?,?,?)', b.id, b.v, b.n, b.box);
+    changed();
+    return ok();
   }
   if (path === 'POST /api/retention') {
     owner();
@@ -329,7 +379,10 @@ async function handle(req, res) {
       return ok();
     }
     const fresh = (id, auth) =>
-      validId(id) && token(auth) && !one('SELECT 1 FROM devices WHERE id=? OR auth=?', id, auth);
+      validId(id) &&
+      token(auth) &&
+      !reservedAuthor(id) &&
+      !one('SELECT 1 FROM devices WHERE id=? OR auth=?', id, auth);
     if (p === '/api/transfer/accept') {
       check(me.id === h.target, 403, '请在接收设备上操作');
       check(!h.reply, 409, '已接受该请求');
@@ -368,6 +421,8 @@ async function handle(req, res) {
       run('DELETE FROM ownerwrap');
       for (const d of list)
         run('INSERT INTO devices VALUES(?,?,?,?)', d.id, d.auth, +(d.id === h.nextId), d.box);
+      linkProfile(h.source, b.demoted);
+      linkProfile(h.target, h.nextId);
       run('INSERT INTO ownerwrap VALUES(?,?)', h.nextId, h.wrap);
       run('UPDATE settings SET v=?', b.v);
       run('DELETE FROM invite');
@@ -409,6 +464,7 @@ async function handle(req, res) {
     check(list.some((d) => d.id === me.id));
     const old = rows('SELECT id,auth FROM devices'),
       added = list.filter((d) => !old.some((o) => o.id === d.id && o.auth === d.auth));
+    if (added.length) check(!reservedAuthor(added[0].id), 409, '该设备标识已使用，请重新配对');
     if (added.length)
       check(
         added.length === 1 &&

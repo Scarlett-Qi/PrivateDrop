@@ -28,6 +28,7 @@ import { stageCredential, openCredential, protect, unlock } from './lock.js';
 import { mountInstall } from './install.js';
 import { paint } from './qr.js';
 import { bindScanner, scanControls } from './scan.js';
+import { deviceIcons, resolveIcon, profileId, readProfiles, writeProfile } from './profiles.js';
 import { icon } from './icons.js';
 
 const $ = (id) => document.getElementById(id),
@@ -41,7 +42,6 @@ const esc = (s) =>
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
-const deviceIcon = (name) => (/android|phone|手机|平板/i.test(name) ? 'phone' : 'desktop');
 const platform = /Android/i.test(navigator.userAgent)
   ? 'Android 手机'
   : /Windows/i.test(navigator.userAgent)
@@ -365,7 +365,7 @@ function checkIdle() {
     throw Error('请先发送或清空草稿和附件，转让成功后会重新打开页面。');
 }
 function beginTransfer(id) {
-  const name = ring.names[id];
+  const { name } = displayDevice(id);
   ask(
     '将「' + name + '」设为主设备？',
     '请在 5 分钟内用两台设备完成确认。转让期间暂停新增上传和配对。完成后本机会变为普通设备，旧恢复码失效，历史内容保留。',
@@ -416,7 +416,7 @@ async function transferDetails() {
   const h = state.transfer;
   if (!h) return;
   const owner = me.id === h.source;
-  const name = esc(ring.names[owner ? h.target : h.source]);
+  const name = esc(displayDevice(owner ? h.target : h.source).name);
   let body = '',
     run;
   if (!h.nextId && !owner) {
@@ -547,33 +547,118 @@ async function adoptHandoff() {
   return true;
 }
 
-function devices(actions = false, ownerId = state?.ownerId) {
-  return Object.entries(ring.names)
-    .map(
-      ([id, name]) =>
+let profiles = new Map();
+function displayDevice(id, fallback) {
+  const p = profiles.get(profileId(state, id));
+  const name = p?.name ?? ring.names[id] ?? fallback;
+  const choice = p?.icon ?? 'auto';
+  return { name, choice, kind: resolveIcon(name, choice), invalid: p?.invalid };
+}
+function devices(actions = false) {
+  return Object.keys(ring.names)
+    .map((id) => {
+      const { name, kind, invalid } = displayDevice(id);
+      const self = id === me.id,
+        admin = !!ring.members;
+      const owner = id === state.ownerId || (self && admin);
+      const canEdit = actions && (self || admin) && !state.transfer;
+      const canManage = actions && !self && admin && !state.transfer;
+      return (
         '<div class="device">' +
-        icon(deviceIcon(name)) +
-        '<span class="cut">' +
+        icon(kind) +
+        '<span class="cut" title="' +
+        esc(name) +
+        '">' +
         esc(name) +
         '</span>' +
-        (id === ownerId || (id === me.id && ring.members)
-          ? '<span class="tag">主设备</span>'
+        (invalid ? '<span class="danger">资料无效</span>' : '') +
+        (owner ? '<span class="tag">主设备</span>' : '') +
+        (self ? '<span class="tag">本机</span>' : '') +
+        (canEdit
+          ? '<div class="device-actions"><button class="action edit-device" aria-label="编辑 ' +
+            esc(name) +
+            '" data-edit="' +
+            esc(id) +
+            '">' +
+            icon('edit') +
+            '编辑</button>' +
+            (canManage
+              ? '<button class="action promote" data-promote="' +
+                esc(id) +
+                '">设为主设备</button><button class="danger action" data-remove="' +
+                esc(id) +
+                '">移除</button>'
+              : '') +
+            '</div>'
           : '') +
-        (id === me.id
-          ? '<span class="tag">本机</span>'
-          : actions && ring.members
-            ? (!state.transfer
-                ? '<button class="action promote" data-promote="' +
-                  esc(id) +
-                  '">设为主设备</button>'
-                : '') +
-              '<button class="danger action" data-remove="' +
-              esc(id) +
-              '">移除</button>'
-            : '') +
-        '</div>',
-    )
+        '</div>'
+      );
+    })
     .join('');
+}
+function editDevice(id) {
+  const snapshot = state;
+  const original = displayDevice(id);
+  const scrollTop = dialog.scrollTop;
+  const back = () => {
+    settings();
+    dialog.scrollTop = scrollTop;
+  };
+  modal(
+    '<h2>编辑设备</h2>' +
+      '<form class="form" id="form"><div class="device-preview"><div id="previewIcon"></div><div><strong id="previewName"></strong><small>' +
+      (id === me.id ? '本机' : '已配对设备') +
+      (id === state.ownerId ? ' · 主设备' : '') +
+      '</small></div></div>' +
+      '<label>设备名称<input id="deviceName" required maxlength="28" autocomplete="off" placeholder="输入设备名称"></label>' +
+      '<fieldset class="device-picker"><legend>设备图标</legend><div>' +
+      Object.entries(deviceIcons)
+        .map(
+          ([value, label]) =>
+            '<label><input type="radio" name="deviceIcon" value="' +
+            value +
+            '"' +
+            (value === original.choice ? ' checked' : '') +
+            '>' +
+            icon(value === 'auto' ? 'devices' : value) +
+            '<span>' +
+            label +
+            '</span></label>',
+        )
+        .join('') +
+      '</div></fieldset><p class="profile-hint">' +
+      icon('lock') +
+      '修改会加密同步到所有设备，历史消息也会显示新的名称和图标。</p>' +
+      '<div class="row"><button type="button" id="cancelEdit" class="soft">取消</button><button type="submit" class="primary">保存修改</button></div></form>',
+  );
+  const editor = $('form'),
+    input = $('deviceName');
+  input.value = original.name;
+  const choice = () => editor.elements.deviceIcon.value;
+  function preview() {
+    const name = input.value.trim();
+    $('previewName').textContent = name || '未命名设备';
+    $('previewIcon').innerHTML = icon(resolveIcon(name, choice()));
+  }
+  editor.oninput = preview;
+  preview();
+  click('cancelEdit', back);
+  form(async () => {
+    const details = { name: input.value.trim(), icon: choice() };
+    if (!original.invalid && details.name === original.name && details.icon === original.choice)
+      return back();
+    const body = await writeProfile(ring, snapshot, id, details);
+    if (!editor.isConnected || !dialog.open) return;
+    try {
+      await post('profile', body);
+    } catch (e) {
+      if (e.status === 409 || e.status === 404) await sync(true);
+      throw e;
+    }
+    await sync(true);
+    if (editor.isConnected && dialog.open) back();
+    say('设备资料已更新');
+  });
 }
 function retentionSettings() {
   const current = state.retention;
@@ -623,6 +708,31 @@ function installHelp() {
   );
   click('backSettings', settings);
 }
+const deviceHint = () =>
+  state.transfer
+    ? '转让期间暂时无法编辑设备。'
+    : ring.members
+      ? '可以修改所有设备的名称和图标。'
+      : '可以修改本机的名称和图标。';
+function bindDeviceActions() {
+  for (const btn of panel.querySelectorAll('[data-edit]'))
+    btn.onclick = () => editDevice(btn.dataset.edit);
+  for (const btn of panel.querySelectorAll('[data-promote]'))
+    btn.onclick = () => beginTransfer(btn.dataset.promote);
+  panel.querySelectorAll('[data-remove]').forEach(
+    (btn) =>
+      (btn.onclick = () => {
+        const id = btn.dataset.remove;
+        ask(
+          '移除「' + displayDevice(id).name + '」？',
+          '将更换后续消息的加密密钥。已保存的内容无法远程抹除，未完成的上传将失效。',
+          '移除设备',
+          () => updateRoster(ring.members.filter((m) => m.id !== id)),
+          true,
+        );
+      }),
+  );
+}
 function settings() {
   rail(false);
   modal(
@@ -647,7 +757,9 @@ function settings() {
       '<div>' +
       icon('desktop') +
       '<div><h3>添加到桌面</h3><p>从桌面直接打开对话</p></div><button class="soft" id="installApp">安装方法</button></div></section>' +
-      '<section class="device-settings"><h3>已配对设备</h3><p>所有设备共享同一个加密对话。</p><div>' +
+      '<section class="device-settings"><h3>已配对设备</h3><p>' +
+      deviceHint() +
+      '</p><div id="deviceRows">' +
       devices(true) +
       '</div></section>' +
       (ring.members
@@ -664,21 +776,7 @@ function settings() {
   if ($('retention')) click('retention', retentionSettings);
   window.mountAppearance($('appearance'));
   if ($('inviteMore')) click('inviteMore', addDevice);
-  for (const btn of panel.querySelectorAll('[data-promote]'))
-    btn.onclick = () => beginTransfer(btn.dataset.promote);
-  panel.querySelectorAll('[data-remove]').forEach(
-    (btn) =>
-      (btn.onclick = () => {
-        const id = btn.dataset.remove;
-        ask(
-          '移除「' + ring.names[id] + '」？',
-          '将更换后续消息的加密密钥。已保存的内容无法远程抹除，未完成的上传将失效。',
-          '移除设备',
-          () => updateRoster(ring.members.filter((m) => m.id !== id)),
-          true,
-        );
-      }),
-  );
+  bindDeviceActions();
   click('forget', () =>
     ask(
       '退出此浏览器？',
@@ -709,6 +807,7 @@ function leave(broadcast = false) {
   }
   for (const port of streams) port.postMessage('stop');
   streams.clear();
+  profiles.clear();
   me = ring = state = null;
   all = [];
   document.body.replaceChildren();
@@ -877,7 +976,9 @@ async function sync(force = false) {
     const s = await req('state?r=' + (force ? '' : lastRev));
     status(false);
     if (s.same) return;
-    if (!state || !ring || state.v !== s.v) {
+    const newRoster = !state || !ring || state.v !== s.v;
+    const newProfiles = newRoster || JSON.stringify(s.profiles) !== JSON.stringify(state.profiles);
+    if (newRoster) {
       ring = await readRing(me, s);
       me.v = s.v;
       await updateDevice(
@@ -885,13 +986,20 @@ async function sync(force = false) {
         null,
         me.pending && s.transfer?.tx !== me.pending.tx ? { discard: me.pending.tx } : undefined,
       );
-      $('roster').innerHTML = devices(false, s.ownerId);
+
       $('qty').textContent = Object.keys(ring.names).length;
       $('invite').hidden = !ring.members;
     }
     const descend = force || !state || nearEnd(),
       previous = state?.latest;
+    if (newProfiles) profiles = await readProfiles(ring, s);
     state = s;
+    if (newProfiles) $('roster').innerHTML = devices();
+    if ($('deviceRows') && (newProfiles || priorTransfer?.tx !== s.transfer?.tx)) {
+      $('deviceRows').innerHTML = devices(true);
+      panel.querySelector('.device-settings p').textContent = deviceHint();
+      bindDeviceActions();
+    }
     if (priorTransfer && s.transfer?.tx !== priorTransfer.tx)
       await updateDevice(me, null, { discard: priorTransfer.tx });
     handleTransferStatus(priorTransfer, s.transfer);
@@ -909,7 +1017,7 @@ async function sync(force = false) {
       fresh.some((m, i) => all[i].id !== m.id || all[i].star !== m.star || all[i].box !== m.box);
     all = fresh;
     lastRev = s.r;
-    if (diff || force) render(descend && (force || s.latest !== previous));
+    if (diff || force || newProfiles) render(descend && (force || s.latest !== previous));
     if (!descend && s.latest > previous) say('有新消息，向下滚动查看');
   } catch (e) {
     if (e.status === 401) {
@@ -925,6 +1033,7 @@ async function sync(force = false) {
       $('feed').replaceChildren();
       $('roster').replaceChildren();
       all = [];
+      profiles.clear();
       ring = null;
       show(
         head('此设备已断开', '访问许可已失效，请重新配对或使用主设备恢复码。') +
@@ -1044,7 +1153,10 @@ function transferChunk(path, cipher, signal, onProgress) {
 }
 
 function card(m) {
-  const { file: f, text, name, bad } = m.data;
+  const { file: f, text, bad } = m.data;
+  const { name, kind: deviceKind } = bad
+    ? { name: m.data.name, kind: 'devices' }
+    : displayDevice(m.author, m.data.name);
   const kind = f && fileKind(f),
     path = mediaPath('view', m.id);
   const preview =
@@ -1064,11 +1176,11 @@ function card(m) {
       '</small></span></button>';
   return (
     '<article class="post ' +
-    (m.author === me.id ? 'mine' : '') +
+    (profileId(state, m.author) === profileId(state, me.id) ? 'mine' : '') +
     '" data-id="' +
     m.id +
     '"><div class="meta">' +
-    icon(deviceIcon(name)) +
+    icon(deviceKind) +
     '<span class="cut">' +
     esc(name) +
     '</span><time>' +
@@ -1407,7 +1519,7 @@ $('jobs').onclick = safe(async (e) => {
 });
 const rowFor = (id, size) => ({ id, size, author: me.id, v: state.v });
 async function deliver(m, content) {
-  const box = await writeMessage(ring, m, { ...content, name: ring.names[me.id] });
+  const box = await writeMessage(ring, m, { ...content, name: displayDevice(me.id).name });
   await post('send', { id: m.id, v: m.v, size: m.size, box });
   if (tab || $('search').querySelector('input').value) switchTab(0);
   await sync(true);

@@ -1361,16 +1361,143 @@ textarea::placeholder {
 #panel .device .action {
   flex-shrink: 0;
 }
-#panel .device:has(.promote) {
-  flex-wrap: wrap;
-  row-gap: 5px;
+.device-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+#panel .device {
+  min-width: 0;
+  gap: 7px;
+}
+.device-settings,
+#deviceRows {
+  min-width: 0;
+}
+#panel .device .cut {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.edit-device,
+.edit-device svg {
+  color: var(--accent);
+}
+.device-preview {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px;
+  background: var(--tint);
+  border-radius: 14px;
+  min-width: 0;
+}
+.device-preview strong {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+}
+.device-preview small {
+  display: block;
+  color: var(--sub);
+  font-size: 12px;
+  margin-top: 3px;
+}
+#previewIcon {
+  padding: 10px;
+  background: var(--surface);
+  color: var(--accent);
+  border-radius: 12px;
+}
+#previewIcon svg {
+  width: 27px;
+  height: 27px;
+}
+.device-picker {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.device-picker legend {
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.device-picker > div {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.form .device-picker label {
+  position: relative;
+  justify-items: center;
+  align-content: center;
+  cursor: pointer;
+  min-height: 72px;
+  color: var(--sub);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  font-weight: 500;
+}
+.device-picker label:hover {
+  background: var(--bg);
+}
+.device-picker input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  height: 100%;
+  margin: 0;
+}
+.device-picker label:has(:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.device-picker label:has(:checked) {
+  color: var(--accent);
+  background: var(--tint);
+  border-color: var(--accent);
+  font-weight: 650;
+}
+.device-picker label:has(:checked)::after {
+  content: '✓';
+  position: absolute;
+  right: 7px;
+  top: 4px;
+  font-size: 12px;
+}
+.device-picker svg {
+  width: 24px;
+  height: 24px;
+}
+#panel .profile-hint {
+  display: flex;
+  gap: 7px;
+  align-items: flex-start;
+  color: var(--sub);
+  font-size: 13px;
+  margin: 0;
+}
+.profile-hint svg {
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+}
+#deviceName {
+  font-size: 16px;
 }
 @media (max-width: 480px) {
-  #panel .device:has(.promote) .cut {
-    flex-basis: calc(100% - 39px);
+  #panel .device:has(.promote) {
+    flex-wrap: wrap;
+    row-gap: 1px;
   }
-  #panel .device .promote {
-    margin-left: 25px;
+  #panel .device:has(.promote) .cut {
+    flex-basis: calc(100% - 37px);
+  }
+  #panel .device:has(.promote) .device-actions {
+    margin-left: 18px;
   }
   #panel .device .action {
     min-height: 38px;

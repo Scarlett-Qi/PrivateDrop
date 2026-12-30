@@ -1,4 +1,4 @@
-# PrivateDrop 0.4.0 · 私人传输助手
+# PrivateDrop 0.4.1 · 私人传输助手
 
 一个人、一个对话框。把文字、原图、视频或其他文件发进来，所有已配对的设备都能查看。离线设备在重新打开应用后补收保留期内的消息。当前版本是自托管的可安装网页应用（PWA），适用于新版 Android Chrome、Windows Chrome/Edge、Linux Chrome/Chromium。没有 APK、EXE 或后台剪贴板监听服务。
 
@@ -21,7 +21,7 @@ curl -fsS http://127.0.0.1:18790/healthz
 如果手头已有包含镜像的离线部署包，可以改用以下命令。
 
 ```bash
-unzip PrivateDrop-0.4.0.zip
+unzip PrivateDrop-0.4.1.zip
 cd PrivateDrop
 sh install.sh
 docker compose ps
@@ -34,11 +34,11 @@ curl -fsS http://127.0.0.1:18790/healthz
 
 ### Portainer 可选路径
 
-只选一种管理方式，避免为同一服务重复建立 Stack。使用 Portainer 管理时，先在目标主机执行 `docker load -i privatedrop-amd64.tar.gz`，或在 Images 中导入镜像。确认本地镜像名称为 `privatedrop:0.4.0`。在 Stacks → Add stack 中把名称设为 `privatedrop`，粘贴本包的 compose.yaml，保留本地镜像策略并部署。随后进入该容器 Console，选择 /bin/sh，执行 `cat /data/setup-code`。本例适用于 Docker Standalone，未针对 Swarm 配置。
+只选一种管理方式，避免为同一服务重复建立 Stack。使用 Portainer 管理时，先在目标主机执行 `docker load -i privatedrop-amd64.tar.gz`，或在 Images 中导入镜像。确认本地镜像名称为 `privatedrop:0.4.1`。在 Stacks → Add stack 中把名称设为 `privatedrop`，粘贴本包的 compose.yaml，保留本地镜像策略并部署。随后进入该容器 Console，选择 /bin/sh，执行 `cat /data/setup-code`。本例适用于 Docker Standalone，未针对 Swarm 配置。
 
 ### 已使用软路由 Tunnel 的 ARM64 服务器升级
 
-如果使用独立提供的 ARM64 Portainer 镜像和软路由 Stack，在 Images → Import 上传 `privatedrop-0.4.0-arm64.tar.gz`。打开原有 Stack 的 Editor，将 app 服务的镜像改为 `privatedrop:0.4.0-arm64`，保留 `platform: linux/arm64`、`pull_policy: never`、原来的设备地址、端口、启动命令及数据卷。点 Update the stack，关闭重新拉取镜像。容器健康后刷新手机页面。不要把这个 Stack 替换成默认的仅本机配置。
+如果使用独立提供的 ARM64 Portainer 镜像和软路由 Stack，在 Images → Import 上传 `privatedrop-0.4.1-arm64.tar.gz`。打开原有 Stack 的 Editor，将 app 服务的镜像改为 `privatedrop:0.4.1-arm64`，保留 `platform: linux/arm64`、`pull_policy: never`、原来的设备地址、端口、启动命令及数据卷。点 Update the stack，关闭重新拉取镜像。如果使用 Lucky 与 Tunnel 双入口，请保留原来的 18790 和 18791 两条映射及完整启动命令，只改镜像标签。容器健康后刷新各端页面。不要把这个 Stack 替换成默认的仅本机配置。
 
 ## 2　让手机能安全访问
 
@@ -74,6 +74,16 @@ docker compose -f compose.yaml -f tunnel.example.yaml up -d
 
 ## 4　日常使用
 
+### 修改设备名称和图标
+
+进入「空间设置 → 已配对设备」，点击设备旁的「编辑」。手机上可从左上角菜单进入设置。主设备可编辑所有设备，普通设备只能编辑本机。主设备转让期间暂时不能编辑。
+
+输入设备名称并预览图标。可选择台式机、笔记本、手机、平板或服务器，也可选择「自动」让图标随名称变化。点「保存修改」后，其他已配对的设备同步时会更新列表和历史消息中的显示，离线设备重新联网后更新。无需重新配对，不会中断上传。如果两边同时编辑，请在收到冲突提示后返回设备列表，重新打开编辑窗口。
+
+升级后第一次使用时请刷新各端。已有消息按发送设备标识匹配，未编辑的设备沿用原名。从 0.4.1 起，转让主设备会保留两端的显示设置。旧版本转让前的身份、移除后重新配对的身份不能自动关联，相关旧消息仍保留原来的显示信息。
+
+[查看编辑界面](preview/edit-device.png)
+
 ### 切换主设备
 
 1. 先完成或取消待传的附件，关闭配对窗口。两台设备都打开同一个空间，保存好草稿。转让期间暂停新上传和新配对。
@@ -103,7 +113,7 @@ docker compose -f compose.yaml -f tunnel.example.yaml up -d
 
 ## 5　容量、升级与备份
 
-从 0.1.0、0.2.0 或 0.3.x 升级时，请先备份数据卷和原有配置。保持原 Compose 项目名、数据卷名、端口、环境变量和域名。用新版安装包中的镜像或本地构建的镜像替换旧版，将原有 Compose 的镜像标签改为 `privatedrop:0.4.0`，更新原 Stack 或执行 `docker compose up -d`。启动后刷新各端所有标签页，仍使用原网址和浏览器时无需重新配对。启用应用锁前请关闭旧版本页面。完成主设备转让后，请使用 0.4.0 或更新版本。旧版无法读取转让时生成的主设备密钥包。回滚数据卷也会恢复备份时的旧设备权限和恢复码，请谨慎处理。
+从 0.1.0、0.2.0、0.3.x 或 0.4.0 升级时，请先备份数据卷和原有配置。保持原 Compose 项目名、数据卷名、端口、环境变量和域名。用新版安装包中的镜像或本地构建的镜像替换旧版，将原有 Compose 的镜像标签改为 `privatedrop:0.4.1`，更新原 Stack 或执行 `docker compose up -d`。启动后刷新各端所有标签页，仍使用原网址和浏览器时无需重新配对。启用应用锁前请关闭旧版本页面。完成主设备转让后，请使用 0.4.0 或更新版本。旧版无法读取转让时生成的主设备密钥包。回滚数据卷也会恢复备份时的旧设备权限和恢复码，请谨慎处理。
 
 编辑 compose.yaml 的 KEEP_DAYS（默认 7）和 QUOTA_GIB（默认 20），随后执行 `docker compose up -d`。配额统计已上传的文件长度、待传文件预留量和消息密文，未计入 SQLite、分块封装、日志和备份开销，请预留磁盘空间。数据在命名卷 data 中，保持 Compose 项目名不变。镜像只读，容器不需要宿主机目录或 Docker socket 权限。
 

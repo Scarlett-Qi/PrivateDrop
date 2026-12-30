@@ -104,6 +104,8 @@ export async function readRing(local, state) {
   if (!data.keys[state.v] || !data.names[local.id]) throw Error('密钥包无效');
   return data;
 }
+export const profileKey = async (ring, row) =>
+  aes(b64(await derive(ring.keys[row.v], 'profile/' + row.id)));
 export const msgKey = async (ring, row) =>
   aes(b64(await derive(ring.keys[row.v], 'message/' + row.id)));
 const context = (m) => 'message/' + [m.v, m.id, m.author, m.size].join('/');
