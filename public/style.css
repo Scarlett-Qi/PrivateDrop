@@ -1231,3 +1231,93 @@ textarea::placeholder {
     padding: 9px 10px;
   }
 }
+
+/* Pairing works without a camera. Both inputs remain keyboard accessible. */
+.scan-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.scan-actions .soft {
+  min-height: 46px;
+  padding: 10px 5px;
+  gap: 7px;
+}
+#scanCamera {
+  background: var(--tint);
+  color: var(--accent);
+  border: 1px solid var(--tint-edge);
+}
+#scanCamera:hover {
+  border-color: var(--accent);
+}
+#scanFeedback,
+.scan-note {
+  font-size: 13px;
+  color: var(--accent);
+  line-height: 1.6;
+}
+.scan-note {
+  color: var(--sub);
+  text-align: center;
+}
+.finder {
+  position: relative;
+  width: min(100%, 45dvh);
+  aspect-ratio: 1;
+  margin: auto;
+  border-radius: 16px;
+  background: #11242a;
+  overflow: hidden;
+  isolation: isolate;
+}
+.finder video {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.scan-frame {
+  position: absolute;
+  inset: 11%;
+  border-radius: 16px;
+  border: 2px solid var(--bright);
+  box-shadow: 0 0 0 80vmax #07182165;
+}
+#scanHint {
+  position: absolute;
+  bottom: 5%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 94%;
+  color: #fff;
+  background: #081b22df;
+  padding: 6px 13px;
+  border-radius: 12px;
+  font-size: 13px;
+  text-align: center;
+}
+@media (max-width: 740px) {
+  .onboard:has(#scanCamera) {
+    padding: 22px 24px;
+  }
+  .onboard:has(#scanCamera) p {
+    margin: 7px 0 15px;
+  }
+  .onboard:has(#scanCamera) .form {
+    gap: 12px;
+  }
+  .onboard:has(#scanCamera) .form input {
+    font-size: 16px;
+  }
+}
+@media (max-width: 360px) {
+  .scan-actions {
+    gap: 7px;
+  }
+  .scan-actions .soft {
+    font-size: 13px;
+    gap: 4px;
+  }
+}

@@ -160,7 +160,7 @@ async function handle(req, res) {
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',
     'Cross-Origin-Resource-Policy': 'same-origin',
-    'Permissions-Policy': 'camera=(),microphone=(),geolocation=()',
+    'Permissions-Policy': 'camera=(self),microphone=(),geolocation=()',
     'Content-Security-Policy':
       "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; worker-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   }).forEach(([k, v]) => res.setHeader(k, v));

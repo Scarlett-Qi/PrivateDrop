@@ -25,6 +25,7 @@ import {
 import { protect, unlock } from './lock.js';
 import { mountInstall } from './install.js';
 import { paint } from './qr.js';
+import { bindScanner, scanControls } from './scan.js';
 import { icon } from './icons.js';
 
 const $ = (id) => document.getElementById(id),
@@ -176,10 +177,10 @@ function join(restore = false, code = '') {
       restore ? '恢复主设备' : '连接已有空间',
       restore
         ? '仅在你信任的设备上输入创建空间时保存的恢复码。'
-        : '在主设备上打开「添加设备」，扫描二维码或输入配对码。',
+        : '主设备点「添加设备」，再扫码或输入配对码。',
     ) +
       '<form class="form" id="form">' +
-      (restore ? '' : nameField()) +
+      (restore ? '' : nameField() + scanControls()) +
       secretField(
         restore ? '主设备恢复码' : '配对码',
         restore ? '43 位主设备恢复码' : '32 位配对码或配对链接',
@@ -191,6 +192,7 @@ function join(restore = false, code = '') {
       '</button></form>',
   );
   $('code').value = code;
+  if (!restore) bindScanner({ dialog, modal });
   click('other', () => join(!restore));
   form(async () => {
     if (restore) return activate((await identity(readCode())).local);
@@ -302,7 +304,7 @@ async function addDevice() {
   await post('invite', { ticket });
   ticketActive = true;
   modal(
-    '<h2>添加设备</h2><p>用新设备的系统相机扫码，或在同一网址输入下方配对码。请勿向他人展示。</p><canvas id="qr"></canvas><div class="secret" id="pairCode">' +
+    '<h2>添加设备</h2><p>在新设备上打开本站，点「扫码配对」，或输入下方配对码。请勿向他人展示。</p><canvas id="qr"></canvas><div class="secret" id="pairCode">' +
       code +
       '</div><div class="pairline"><span class="sub" id="countdown">5 分钟内有效</span><button class="soft" id="copyCode">' +
       icon('copy') +

@@ -5,7 +5,7 @@ RUN mkdir -p /data && chown node:node /data && chmod 700 /data
 COPY package.json /app/
 COPY server.mjs /app/
 COPY public/ /app/public/
-COPY QR-LICENSE.txt /app/
+COPY QR-LICENSE.txt JSQR-LICENSE.txt /app/
 USER node
 EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=4s --retries=3 --start-period=5s CMD ["node", "-e", "fetch('http://127.0.0.1:8787/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
