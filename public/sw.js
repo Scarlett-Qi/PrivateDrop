@@ -1,3 +1,4 @@
+import { orderedReader } from './parallel.js';
 import { api, readRing, readMessage, chunkData, CHUNK, aes, previewType } from './core.js';
 // These paths exist only inside the local service worker. Never cache plaintext.
 self.addEventListener('install', (e) => e.waitUntil(self.skipWaiting()));
@@ -112,11 +113,19 @@ async function response(req, id, save, local, port) {
       "attachment; filename*=UTF-8''" + encodeURIComponent(data.file.name).replace(/'/g, '%27');
   if (range) headers['Content-Range'] = 'bytes ' + start + '-' + end + '/' + size;
   let i = Math.floor(start / CHUNK);
+  const read = orderedReader(
+    i,
+    Math.floor(end / CHUNK),
+    () => Math.min(save ? 3 : 2, io.plan.width || 1),
+    (index) => chunkData(local, row, key, index, controller.signal, io),
+    controller.signal,
+  );
   const body = new ReadableStream({
     async pull(out) {
       const pos = i * CHUNK;
       try {
-        const data = await chunkData(local, row, key, i++, controller.signal, io);
+        const data = await read();
+        i++;
         controller.signal.throwIfAborted();
         out.enqueue(data.subarray(Math.max(0, start - pos), Math.min(CHUNK, end - pos + 1)));
         const done = pos + data.length > end;
@@ -132,6 +141,7 @@ async function response(req, id, save, local, port) {
           port?.close();
         }
       } catch (e) {
+        controller.abort();
         port?.postMessage({ error: true });
         port?.close();
         throw e;

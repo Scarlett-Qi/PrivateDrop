@@ -1,3 +1,4 @@
+import { orderedReader, uploadPool } from './parallel.js';
 import {
   api,
   store,
@@ -26,6 +27,7 @@ import {
 } from './core.js';
 import { findMessages } from './search.js';
 import { openFilters, showResults, updateSenders } from './search-panel.js';
+import { watchChanges } from './live.js';
 import { network, modes, labels } from './network.js';
 import { acceptTransfer, finishTransfer } from './transfer.js';
 import { stageCredential, openCredential, protect, unlock } from './lock.js';
@@ -777,7 +779,18 @@ function bindDeviceActions() {
   );
 }
 const routes = network(() => !leaving && me?.token, drawNetwork);
-function drawNetwork({ mode, plan, primary, enabled, primaryMs, directMs, checking, failed }) {
+function drawNetwork({
+  mode,
+  plan,
+  primary,
+  enabled,
+  primaryMs,
+  directMs,
+  primaryCount,
+  directCount,
+  checking,
+  failed,
+}) {
   if (leaving) return;
   const active = labels[plan.active];
   $('routeLabel').textContent = active;
@@ -786,7 +799,8 @@ function drawNetwork({ mode, plan, primary, enabled, primaryMs, directMs, checki
   for (const port of streams) port.postMessage({ route: plan });
   if (!$('routeMode')) return;
   $('routeMode').value = mode;
-  $('routeDetail').textContent = modes[mode][1];
+  $('routeDetail').textContent =
+    modes[mode][1] + (live.active ? ' 消息实时同步。' : ' 消息轮询同步。');
   $('networkActive').textContent = active;
   $('networkState').textContent = plan.active === 'blocked' ? '附件传输已暂停' : '附件传输线路';
   $('networkHint').textContent =
@@ -799,10 +813,15 @@ function drawNetwork({ mode, plan, primary, enabled, primaryMs, directMs, checki
           : failed && ['auto', 'prefer'].includes(mode)
             ? 'IPv6 暂不可用，已使用主站。网络变化后会重新检测。'
             : '仅加密附件分块使用所选线路。登录、配对和消息同步始终通过主站。';
-  const ms = (value) => (value == null ? (value === null ? '不可达' : '未检测') : value + ' ms');
+  const ms = (value, count) =>
+    value == null
+      ? value === null
+        ? '不可达'
+        : '未检测'
+      : (count > 1 ? count + ' 次平均 ' : '') + value + ' ms';
   $('routePrimary').textContent = labels[primary] + (primary === 'origin' ? '' : ' · 主站');
-  $('primaryTime').textContent = ms(primaryMs);
-  $('directTime').textContent = enabled ? ms(directMs) : '未配置';
+  $('primaryTime').textContent = ms(primaryMs, primaryCount);
+  $('directTime').textContent = enabled ? ms(directMs, directCount) : '未配置';
   $('retryRoute').disabled = checking;
   $('retryRoute').textContent = checking ? '正在检测…' : '重新检测';
 }
@@ -829,7 +848,7 @@ function networkPanel() {
   click('retryRoute', () => routes.refresh(true));
   click('backSettings', settings);
   drawNetwork(routes.snapshot());
-  routes.refresh();
+  routes.refresh(false, true);
 }
 click('sync', networkPanel);
 function settings() {
@@ -913,6 +932,8 @@ function stopSession() {
   if (leaving) return;
   leaving = true;
   session.abort();
+  live.stop();
+  outbox.clear();
   clearInterval(sync.timer);
   clearInterval(inviteTimer);
   clearInterval(waitTimer);
@@ -1113,6 +1134,23 @@ function switchTab(i) {
 function copy(s) {
   return navigator.clipboard.writeText(s).then(() => say('已复制到剪贴板'));
 }
+const outbox = new Map();
+let lastCheck = 0;
+let sending = 0,
+  notified = false;
+function reconcile(revision) {
+  if (leaving || document.hidden || revision === lastRev) return;
+  if (polling) notified = revision || true;
+  else safe(() => sync())();
+}
+const live = watchChanges(
+  (revision) => {
+    // Give a simultaneous HTTP acknowledgement a moment to supply the same change.
+    if (sending && revision) setTimeout(() => reconcile(revision), 60);
+    else reconcile(revision);
+  },
+  () => drawNetwork(routes.snapshot()),
+);
 let polling = false,
   rerun = false,
   hasMore = false;
@@ -1137,7 +1175,7 @@ async function decodeRows(list) {
     }),
   );
 }
-async function sync(force = false) {
+async function sync(force = false, accepted) {
   if (leaving) return;
   if (polling) {
     if (force) rerun = true;
@@ -1146,7 +1184,13 @@ async function sync(force = false) {
   polling = true;
   try {
     const priorTransfer = state?.transfer;
-    const s = await req('state?r=' + (force ? '' : lastRev));
+    const query = new URLSearchParams({ r: force ? '' : lastRev, feed: '1', since: lastRev });
+    if (live.needed) query.set('live', '1');
+    const s = accepted || (await req('state?' + query));
+    if (leaving) return;
+    live.connect(s.ticket);
+    delete s.ticket;
+    lastCheck = Date.now();
     status(false);
     routes.observe(s.routes);
     if (s.same) {
@@ -1171,6 +1215,9 @@ async function sync(force = false) {
     const descend = force || !state || nearEnd(),
       previous = state?.latest;
     if (newProfiles) profiles = await readProfiles(ring, s);
+    const { delta, page: firstPage } = s;
+    delete s.delta;
+    delete s.page;
     state = s;
     if (newProfiles) $('roster').innerHTML = devices();
     if ($('deviceRows') && (newProfiles || priorTransfer?.tx !== s.transfer?.tx)) {
@@ -1184,15 +1231,33 @@ async function sync(force = false) {
     $('usage').textContent = formatSize(s.usage) + ' / ' + formatSize(s.quota);
     $('capacity').value = (s.usage / s.quota) * 100;
     // Fetch encrypted records in pages. Search criteria stay on this device.
-    const fresh = [];
-    let more;
-    do {
-      const page = await req('list' + (fresh.length ? '?before=' + fresh.at(-1).seq : ''));
+    const history = () => tab === 1 || needsHistory();
+    let fresh = [],
+      more = hasMore;
+    if (Array.isArray(delta) && !newRoster) {
+      // Paging can overlap a send, so merge by ID even for append-only changes.
+      const added = await decodeRows(delta);
+      const seen = new Set(added.map((row) => row.id));
+      fresh = added.concat(all.filter((row) => !seen.has(row.id)));
+      if (!history() && fresh.length > loaded) {
+        fresh.length = loaded;
+        more = true;
+      }
+    } else {
+      const page = firstPage ?? (await req('list'));
+      if (leaving) return;
+      fresh = await decodeRows(page);
+      more = page.length === 40;
+    }
+    while (!leaving && more && (fresh.length < loaded || history())) {
+      const page = await req('list?before=' + fresh.at(-1).seq);
       if (leaving) return;
       fresh.push(...(await decodeRows(page)));
       more = page.length === 40;
-    } while (!leaving && more && (fresh.length < loaded || tab === 1 || needsHistory()));
+    }
     if (leaving) return;
+    const confirmed = new Set();
+    for (const row of fresh) if (outbox.delete(row.id)) confirmed.add(row.id);
     hasMore = more;
     searchFailed = false;
     const diff =
@@ -1205,7 +1270,7 @@ async function sync(force = false) {
     if (descend && previous != null && s.latest > previous) {
       const ids = fresh
         .slice(0, 3)
-        .filter((m) => m.seq > previous)
+        .filter((m) => m.seq > previous && !confirmed.has(m.id))
         .map((m) => m.id);
       newMessages($('feed'), ids);
     }
@@ -1214,6 +1279,7 @@ async function sync(force = false) {
     if (leaving) return;
     if (e.status === 401) return await disconnected(e);
     status(true);
+    lastCheck = 0;
     if (!leaving && hasMore && needsHistory()) {
       searchFailed = true;
       if ($('loadSenders')) $('loadSenders').textContent = '连接失败，点击重试';
@@ -1222,9 +1288,11 @@ async function sync(force = false) {
     if (force || !state || e.name === 'OperationError') throw e;
   } finally {
     polling = false;
-    if (rerun && !leaving) {
-      rerun = false;
-      safe(() => sync(true))();
+    if (notified === lastRev) notified = false;
+    if ((rerun || notified) && !leaving) {
+      const reload = rerun;
+      rerun = notified = false;
+      safe(() => sync(reload))();
     }
   }
 }
@@ -1316,6 +1384,7 @@ navigator.serviceWorker?.addEventListener('message', async (e) => {
 function transferChunk(path, cipher, signal, onProgress, required) {
   // XHR supplies upload progress within a 4 MiB chunk. Only ciphertext leaves the page.
   return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', '/api/' + path);
     xhr.setRequestHeader('Authorization', 'Bearer ' + me.token);
@@ -1365,6 +1434,8 @@ function card(m) {
     (profileId(state, m.author) === profileId(state, me.id) ? 'mine' : '') +
     '" data-id="' +
     m.id +
+    '" data-seq="' +
+    (Number.isSafeInteger(m.seq) ? m.seq : '') +
     '"><div class="meta">' +
     icon(deviceKind) +
     '<span class="cut">' +
@@ -1378,14 +1449,16 @@ function card(m) {
     (preview ? '<button data-action="view">' + preview + '</button>' : '') +
     content +
     '</div><div class="actions">' +
-    (bad
-      ? ''
-      : f
-        ? action('save', '下载', 'download', '下载') +
-          (kind === 'image' ? action('copyImage', '复制图片', 'copy') : '')
-        : action('copy', '复制', 'copy', '复制')) +
-    action('star', m.star ? '取消收藏' : '收藏', 'star', '', m.star ? 'gold' : '') +
-    action('delete', '删除', 'trash') +
+    (m.pending
+      ? '<span role="status">' + m.pending + '</span>'
+      : (bad
+          ? ''
+          : f
+            ? action('save', '下载', 'download', '下载') +
+              (kind === 'image' ? action('copyImage', '复制图片', 'copy') : '')
+            : action('copy', '复制', 'copy', '复制')) +
+        action('star', m.star ? '取消收藏' : '收藏', 'star', '', m.star ? 'gold' : '') +
+        action('delete', '删除', 'trash')) +
     '</div></article>'
   );
 }
@@ -1501,7 +1574,9 @@ function render(bottom = false) {
     }
     html += card(m);
   }
-  if (!matches.length) {
+  const pending = !tab && !active && outbox.size;
+  if (pending) for (const row of outbox.values()) html += card(row);
+  if (!matches.length && !pending) {
     const first = !all.length && !tab && !active;
     const incomplete = active && hasMore;
     html +=
@@ -1533,7 +1608,25 @@ function render(bottom = false) {
         : '') +
       '</div>';
   }
-  $('feed').innerHTML = html;
+  // Keep unchanged cards mounted. Moving a thumbnail to another document
+  // or reassigning its src would trigger another download and decryption.
+  const feed = $('feed');
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const nodes = [...template.content.children];
+  const cards = new Map(nodes.filter((el) => el.dataset.id).map((el) => [el.dataset.id, el]));
+  const retained = new Map();
+  for (const old of [...feed.children]) {
+    const next = cards.get(old.dataset.id);
+    if (next && old.isEqualNode(next)) retained.set(next, old);
+    else old.remove();
+  }
+  let cursor = feed.firstElementChild;
+  for (const node of nodes) {
+    const card = retained.get(node) || node;
+    if (cursor === card) cursor = cursor.nextElementSibling;
+    else feed.insertBefore(card, cursor);
+  }
   if ($('emptyPair')) click('emptyPair', addDevice);
   if ($('older'))
     click('older', async () => {
@@ -1569,11 +1662,27 @@ async function smallBlob(m, update) {
   const parts = [],
     io = routes.connection(),
     key = await aes(m.data.file.key);
-  for (let i = 0; i < Math.ceil(m.size / CHUNK); i++) {
-    parts.push(await chunkData(me, m, key, i, session.signal, io));
-    session.signal.throwIfAborted();
-    const bytes = Math.min((i + 1) * CHUNK, m.size);
-    update?.({ bytes, total: m.size, done: bytes === m.size });
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  session.signal.throwIfAborted();
+  session.signal.addEventListener('abort', stop, { once: true });
+  const count = Math.ceil(m.size / CHUNK);
+  const read = orderedReader(
+    0,
+    count - 1,
+    () => io.plan.width,
+    (i) => chunkData(me, m, key, i, controller.signal, io),
+    controller.signal,
+  );
+  try {
+    for (let i = 0; i < count; i++) {
+      parts.push(await read());
+      const bytes = Math.min((i + 1) * CHUNK, m.size);
+      update?.({ bytes, total: m.size, done: bytes === m.size });
+    }
+  } finally {
+    stop();
+    session.signal.removeEventListener('abort', stop);
   }
   return new Blob(parts, { type: previewType(m.data.file.type) });
 }
@@ -1813,9 +1922,23 @@ $('jobs').onclick = safe(async (e) => {
 const rowFor = (id, size) => ({ id, size, author: me.id, v: state.v });
 async function deliver(m, content) {
   const box = await writeMessage(ring, m, { ...content, name: displayDevice(me.id).name });
-  await post('send', { id: m.id, v: m.v, size: m.size, box });
-  if (tab || searching() || $('query').value) switchTab(0);
-  await sync(true);
+  const since = lastRev;
+  let ack;
+  sending++;
+  try {
+    ack = await post('send', { id: m.id, v: m.v, size: m.size, box, since });
+  } finally {
+    sending--;
+  }
+  if (leaving) return;
+  // The write succeeded. Later reconciliation errors must not restore this draft.
+  const pending = outbox.get(m.id);
+  if (pending) pending.pending = '已发送 · 正在同步';
+  if (m.size && (tab || searching() || $('query').value)) switchTab(0);
+  if (all.some((row) => row.id === m.id)) return;
+  if (polling) notified = ack.r || true;
+  else await safe(() => sync(false, since === lastRev && ack.r ? ack : undefined))();
+  if (outbox.has(m.id) && !leaving) render();
 }
 async function clearResume(id) {
   const r = await store('resume');
@@ -1897,7 +2020,13 @@ async function upload(j) {
   const key = await aes(j.raw);
   const n = Math.ceil(file.size / CHUNK);
   const started = performance.now();
-  let sent = 0;
+  let sent = 0,
+    reused = 0;
+  const inflight = new Map();
+  let persist = Promise.resolve();
+  let width = io.plan.width;
+  const controller = (j.controller = new AbortController());
+  const signal = controller.signal;
   const progress = (total, transferred) => {
     if (leaving || j.stop) return;
     j.progress = Math.min(99, Math.floor((100 * total) / file.size));
@@ -1907,55 +2036,69 @@ async function upload(j) {
     row.querySelector('progress').value = j.progress;
     row.querySelector('.state').textContent = j.status;
   };
-  for (let i = 0; i < n; i++) {
-    if (j.stop) throw Error('已暂停');
-    const data = await file.slice(i * CHUNK, (i + 1) * CHUNK).arrayBuffer();
-    const sum = b64(await digest(data));
-    if (have.has(i)) {
-      if (j.hashes[i] !== sum) throw Error('分块与原文件不一致，请移除后重新发送');
-    } else {
-      j.hashes[i] = sum;
-      await saveResume(j);
-      const cipher = await seal(key, data, partLabel(meta, i));
-      for (let trial = 0; trial < 3; trial++) {
-        if (j.stop) throw Error('已暂停');
-        j.controller = new AbortController();
-        try {
-          const signal = j.controller.signal;
-          await routedChunk(
-            io,
-            me.token,
-            j.id,
-            i,
-            signal,
-            (path, required) =>
-              transferChunk(
-                path,
-                cipher,
-                signal,
-                (fraction) => {
-                  progress(
-                    i * CHUNK + fraction * data.byteLength,
-                    sent + fraction * data.byteLength,
-                  );
-                },
-                required,
-              ),
-            null,
-            cipher,
-          );
-          sent += data.byteLength;
-          break;
-        } catch (e) {
-          if (j.stop || trial === 2 || (e.status && e.status < 500)) throw e;
-          j.status = '连接中断，正在重试';
-          drawJobs();
-          await new Promise((r) => setTimeout(r, 1000 * (trial + 1)));
+  const report = () => {
+    const current = sent + [...inflight.values()].reduce((sum, bytes) => sum + bytes, 0);
+    progress(current + reused, current);
+  };
+  await uploadPool(
+    n,
+    () => Math.min(width, io.plan.width),
+    controller,
+    async (i) => {
+      if (j.stop) throw Error('已暂停');
+      const data = await file.slice(i * CHUNK, (i + 1) * CHUNK).arrayBuffer();
+      const sum = b64(await digest(data));
+      if (have.has(i)) {
+        reused += data.byteLength;
+        if (j.hashes[i] !== sum) throw Error('分块与原文件不一致，请移除后重新发送');
+      } else {
+        signal.throwIfAborted();
+        j.hashes[i] = sum;
+        // Persist each digest before submitting that part. Never race older snapshots.
+        persist = persist.then(() => saveResume(j));
+        await persist;
+        signal.throwIfAborted();
+        const cipher = await seal(key, data, partLabel(meta, i));
+        for (let trial = 0; trial < 3; trial++) {
+          if (j.stop) throw Error('已暂停');
+          signal.throwIfAborted();
+          try {
+            await routedChunk(
+              io,
+              me.token,
+              j.id,
+              i,
+              signal,
+              (path, required) =>
+                transferChunk(
+                  path,
+                  cipher,
+                  signal,
+                  (fraction) => {
+                    inflight.set(i, fraction * data.byteLength);
+                    report();
+                  },
+                  required,
+                ),
+              null,
+              cipher,
+            );
+            inflight.delete(i);
+            sent += data.byteLength;
+            break;
+          } catch (e) {
+            inflight.delete(i);
+            width = 1;
+            if (signal.aborted || j.stop || trial === 2 || (e.status && e.status < 500)) throw e;
+            j.status = '连接中断，正在重试';
+            drawJobs();
+            await new Promise((r) => setTimeout(r, 1000 * (trial + 1)));
+          }
         }
       }
-    }
-    progress(Math.min(file.size, (i + 1) * CHUNK), sent);
-  }
+      report();
+    },
+  );
   if (j.stop) throw Error('已暂停');
   j.status = '正在发送';
   drawJobs();
@@ -2009,10 +2152,14 @@ async function send() {
   drawJobs();
   pump();
   if (text.trim()) {
+    const row = rowFor(random(16), 0);
+    outbox.set(row.id, { ...row, time: Date.now(), data: { text }, pending: '发送中…' });
+    switchTab(0);
     try {
-      await deliver(rowFor(random(16), 0), { text });
+      await deliver(row, { text });
     } catch (e) {
-      if (leaving) return;
+      if (leaving || !outbox.delete(row.id)) return;
+      render();
       input.value = text + input.value;
       sizes();
       throw e;
@@ -2094,14 +2241,14 @@ async function start() {
     throw Error('请使用独立的 HTTPS 域名，或在本机通过 localhost 访问。');
   if ('serviceWorker' in navigator) {
     try {
-      await navigator.serviceWorker.register('/sw.js?v=5', {
+      await navigator.serviceWorker.register('/sw.js?v=6', {
         type: 'module',
         updateViaCache: 'none',
       });
       await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(r, 2500))]);
-      streamReady = !!navigator.serviceWorker.controller?.scriptURL.endsWith('/sw.js?v=5');
+      streamReady = !!navigator.serviceWorker.controller?.scriptURL.endsWith('/sw.js?v=6');
       navigator.serviceWorker.oncontrollerchange = () => {
-        streamReady = !!navigator.serviceWorker.controller?.scriptURL.endsWith('/sw.js?v=5');
+        streamReady = !!navigator.serviceWorker.controller?.scriptURL.endsWith('/sw.js?v=6');
         if (ring) render(false);
       };
     } catch {}
@@ -2128,7 +2275,8 @@ async function openSpace() {
   sizes();
   await resumeHint();
   sync.timer = setInterval(() => {
-    if (ring && !document.hidden) safe(() => sync())();
+    if (ring && !document.hidden && (!live.active || Date.now() - lastCheck >= 20000))
+      safe(() => sync())();
   }, 2200);
   document.addEventListener('visibilitychange', () => {
     if (ring && !document.hidden) safe(() => sync())();

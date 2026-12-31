@@ -1,9 +1,18 @@
 // Runs on loopback with disposable data. Requires Node 24 or newer.
+import WebSocket from 'ws';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, readdirSync, statSync, rmSync, existsSync, truncateSync } from 'node:fs';
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  rmSync,
+  existsSync,
+  truncateSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -35,6 +44,8 @@ async function launch({ reserve = '64', fail = '' } = {}) {
       ...process.env,
       PORT: '0',
       HOST: '127.0.0.1',
+      APP_ORIGIN: '',
+      DIRECT_ORIGIN: '',
       DATA_DIR: root,
       QUOTA_GIB: '1',
       KEEP_DAYS: '7',
@@ -71,6 +82,12 @@ async function call(user, path, body, expected = 200, method) {
     ? res.json()
     : new Uint8Array(await res.arrayBuffer());
 }
+async function subscribe(ticket) {
+  const ws = new WebSocket(base.replace('http:', 'ws:') + '/api/live', { origin: base });
+  await once(ws, 'open');
+  ws.send(ticket);
+  return ws;
+}
 test('private room lifecycle, storage, offline sync and revocation', async (t) => {
   t.after(async () => {
     await stop();
@@ -97,10 +114,36 @@ test('private room lifecycle, storage, offline sync and revocation', async (t) =
   let ring = await readRing(a, await call(a, 'state'));
   const text = 'PRIVATE-TEST-TEXT-家里的文件';
   const row = { id: random(16), author: a.id, v: 1, size: 0 };
-  await call(a, 'send', {
-    ...row,
-    box: await writeMessage(ring, row, { name: owner.member.name, text }),
-  });
+  let beforeRestart;
+  await t.test(
+    'one-time live subscription, send acknowledgement and incremental history',
+    { timeout: 5000 },
+    async () => {
+      const first = await call(a, 'state?feed=1&live=1');
+      assert.deepEqual(first.page, []);
+      const ws = await subscribe(first.ticket);
+      assert.equal(String((await once(ws, 'message'))[0]), first.r);
+      const replay = await subscribe(first.ticket);
+      assert.equal((await once(replay, 'close'))[0], 1006);
+      const notice = once(ws, 'message');
+      const ack = await call(a, 'send', {
+        ...row,
+        since: first.r,
+        box: await writeMessage(ring, row, { name: owner.member.name, text }),
+      });
+      assert.equal(ack.ok, true);
+      assert.equal(ack.delta[0].id, row.id);
+      beforeRestart = String((await notice)[0]);
+      assert.equal(beforeRestart, ack.r);
+      assert.match(beforeRestart, /^[a-zA-Z0-9_-]{43}$/);
+      const update = await call(a, 'state?feed=1&since=' + first.r);
+      assert.deepEqual(update.delta, ack.delta);
+      assert.equal(update.page, undefined);
+      assert.deepEqual((await call(a, 'state?feed=1&since=' + ack.r)).delta, []);
+      assert.equal((await call(a, 'state?r=' + ack.r)).same, true);
+      ws.close();
+    },
+  );
   await t.test('device approval, encrypted pairing, recovery and retained history', async () => {
     const ticketCode = random(24),
       invite = await invitation(ticketCode);
@@ -116,6 +159,9 @@ test('private room lifecycle, storage, offline sync and revocation', async (t) =
     await call(b, 'invite', { ticket }, 403);
     await stop();
     await launch();
+    const snapshot = await call(a, 'state?feed=1&since=' + beforeRestart);
+    assert.equal(snapshot.delta, undefined);
+    assert.equal(snapshot.page[0].id, row.id);
     const restored = (await identity(seed)).local;
     ring = await readRing(restored, await call(restored, 'state'));
     const mobile = await readRing(b, await call(b, 'state'));
@@ -267,7 +313,11 @@ test('private room lifecycle, storage, offline sync and revocation', async (t) =
       received.push(Buffer.from(await open(await aes(clear.file.key), part, partLabel(stored, i))));
     }
     assert(Buffer.concat(received).equals(data));
+    const cursor = (await call(a, 'state')).r;
     await call(a, 'star/' + file.id, { star: true });
+    const snapshot = await call(b, 'state?feed=1&since=' + cursor);
+    assert.equal(snapshot.delta, undefined);
+    assert.equal(snapshot.page.find((p) => p.id === file.id).star, 1);
     assert.equal((await call(b, 'item/' + file.id)).star, 1);
   });
   await t.test('server data has no sample plaintext, key material or API credentials', () => {
@@ -447,6 +497,9 @@ test('private room lifecycle, storage, offline sync and revocation', async (t) =
       }
       await call(former, 'invite', { ticket: random() }, 403);
       await call(former, 'transfer/start', { v: after.v, target: peer.id }, 403);
+      const socket = await subscribe((await call(former, 'state?live=1')).ticket);
+      await once(socket, 'message');
+      const closed = once(socket, 'close', { signal: AbortSignal.timeout(4000) });
       await call(
         next,
         'rotate',
@@ -456,6 +509,7 @@ test('private room lifecycle, storage, offline sync and revocation', async (t) =
           ownerRing.keys,
         ),
       );
+      assert.equal((await closed)[0], 4001);
       assert.equal((await call(former, 'state', null, 401)).code, 'DEVICE_REVOKED');
       await stop();
       await launch();

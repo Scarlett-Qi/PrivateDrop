@@ -1,4 +1,5 @@
-// PrivateDrop relay. Node 24+, no dependencies. All message and device envelopes are opaque.
+// PrivateDrop relay. Node 24+. All message and device envelopes are opaque.
+import { notifications } from './live.mjs';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
@@ -84,8 +85,21 @@ const usage = () =>
     'SELECT coalesce(sum(size),0) AS n FROM (SELECT size FROM drafts UNION ALL SELECT size+length(box) FROM posts)',
   ).n;
 let revision = rand();
-function changed() {
+const live = notifications(
+  appOrigin,
+  () => revision,
+  ({ id, auth }) => !!one('SELECT 1 FROM devices WHERE id=? AND auth=?', id, auth),
+);
+const additions = [];
+function changed(append = false) {
+  // Only append transitions are safe to merge. Any other mutation, restart or
+  // expired cursor requires a complete snapshot of the requested history.
+  if (append) {
+    additions.push(revision);
+    if (additions.length > 40) additions.shift();
+  } else additions.length = 0;
   revision = rand();
+  live.broadcast();
 }
 function transaction(fn) {
   db.exec('BEGIN IMMEDIATE');
@@ -463,12 +477,33 @@ async function handle(req, res, ingress) {
   const routes = { primary: ingress, direct, instance: direct ? instance : '' };
   if (path === 'GET /api/route') return ok(routes);
   if (path === 'POST /api/grant') return ok(issueGrant(me, b.id, b.method));
-  if (path === 'GET /api/state') {
+  if (path === 'GET /api/state') return snapshot();
+  function snapshot(accepted = false) {
     const transfer = activeTransfer();
-    if (url.searchParams.get('r') === revision) return ok({ same: true, routes });
+    const options = url.searchParams;
+    const ticket =
+      !accepted && options.get('live') === '1'
+        ? live.issue({ id: me.id, auth: hash(req.headers.authorization.slice(7)) })
+        : undefined;
+    if (!accepted && options.get('r') === revision) return ok({ same: true, routes, ticket });
+    const feed = {};
+    if (accepted || options.get('feed') === '1') {
+      const since = accepted ? b.since : options.get('since');
+      const index = additions.indexOf(since);
+      if (since === revision) feed.delta = [];
+      else if (index >= 0)
+        feed.delta = rows(
+          'SELECT * FROM posts ORDER BY seq DESC LIMIT ?',
+          additions.length - index,
+        );
+      else feed.page = rows('SELECT * FROM posts ORDER BY seq DESC LIMIT 40');
+    }
     return ok({
       v: ver(),
       r: revision,
+      ticket,
+      ...feed,
+      ...(accepted ? { ok: true } : {}),
       routes,
       owner: !!me.owner,
       profiles: rows('SELECT id,v,n,box FROM profiles ORDER BY id'),
@@ -772,8 +807,9 @@ async function handle(req, res, ingress) {
       );
       run('DELETE FROM drafts WHERE id=?', b.id);
     });
-    changed();
-    return ok();
+    changed(true);
+    // New clients can reconcile the accepted post in this very response.
+    return token(b.since) ? snapshot(true) : ok();
   }
   const item = /^\/api\/item\/([a-zA-Z0-9_-]{22})$/.exec(p);
   if (item && method === 'GET') {
@@ -858,6 +894,7 @@ function listen(ingress, host, number) {
       res.end(JSON.stringify({ error: e.status ? e.message : '服务异常，请检查磁盘和日志' }));
     });
   });
+  if (ingress !== 'direct') server.on('upgrade', live.upgrade);
   server.listen(number, host, () =>
     console.log('PrivateDrop  http://' + host + ':' + server.address().port, ingress),
   );
@@ -877,6 +914,7 @@ if (direct)
 for (const sig of ['SIGINT', 'SIGTERM'])
   process.once(sig, async () => {
     setTimeout(() => process.exit(1), 8000).unref();
+    live.close();
     await Promise.all(servers.map((server) => new Promise((done) => server.close(done))));
     db.close();
     process.exit(0);

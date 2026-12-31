@@ -31,7 +31,7 @@ curl -fsS http://127.0.0.1:18790/healthz
 Git 仓库中不含镜像。如果另有包含镜像的离线部署包，可以改用以下命令。
 
 ```bash
-unzip PrivateDrop-0.5.3.zip
+unzip PrivateDrop-0.6.0.zip
 cd PrivateDrop
 sh install.sh
 docker compose ps
@@ -40,7 +40,7 @@ curl -fsS http://127.0.0.1:18790/healthz
 
 应返回 `{"ok":true}`。脚本不会修改 Cloudflare、Lucky、Clash 或防火墙。离线包带 Linux amd64 镜像，x86_64 主机直接导入。其他架构，或仅拿到源代码时，脚本尝试从固定摘要的 Node 24 Alpine 基础镜像构建，需要能够访问 Docker 镜像仓库。ARM64 版本已通过模拟测试，未在实体 ARM 服务器上验证本次更新。镜像中没有预设密码、私人数据或测试密钥。服务进程以容器内的 node 用户运行。
 
-如果要修改 compose.yaml，请先校验原包完整性并完成安装，再编辑配置并运行 `docker compose up -d`。安装脚本会检查包内校验清单，文件改过后不宜再次直接运行。没有 Node 运行时依赖需要手动下载。
+如果要修改 compose.yaml，请先校验原包完整性并完成安装，再编辑配置并运行 `docker compose up -d`。安装脚本会检查包内校验清单，文件改过后不宜再次直接运行。预构建镜像已包含运行依赖。从源码构建时，Docker 会从 npm 仓库安装锁定版本的 ws。
 
 ## Portainer
 
@@ -51,7 +51,7 @@ curl -fsS http://127.0.0.1:18790/healthz
 | 标签 | 适用场景 |
 | --- | --- |
 | `ghcr.io/scarlett-qi/privatedrop:latest` | 手动重新拉取时更新到最新稳定版 |
-| `ghcr.io/scarlett-qi/privatedrop:0.5.3` | 固定在指定版本，升级时手动修改版本号 |
+| `ghcr.io/scarlett-qi/privatedrop:0.6.0` | 固定在指定版本，升级时手动修改版本号 |
 
 **新建 Stack**　进入 **Stacks → Add stack → Web editor**，粘贴 [compose.ghcr.yaml](compose.ghcr.yaml) 并部署。默认入口只允许宿主机访问。容器健康后，在 Console 选 `/bin/sh`，执行 `cat /data/setup-code`，再按[访问配置](#https-与-cloudflare-tunnel)设置 HTTPS。
 
@@ -72,7 +72,7 @@ curl -fsS http://127.0.0.1:18790/healthz
 
 无法连接 GHCR 时，可选择以下方式准备本地镜像。
 
-- **从源码构建**　按照上面的步骤克隆仓库并进入目录，执行 `docker build -t privatedrop:0.5.3 .`。用 Portainer 部署时跳过 `sh install.sh`。
+- **从源码构建**　按照上面的步骤克隆仓库并进入目录，执行 `docker build -t privatedrop:0.6.0 .`。用 Portainer 部署时跳过 `sh install.sh`。
 - **导入本地镜像**　如有离线包，在 **Images → Import** 导入对应架构的镜像。也可在 x86_64 主机运行 `docker load -i privatedrop-amd64.tar.gz`。不要把 amd64 镜像直接部署到 ARM64 主机。
 
 1. 在 **Images** 确认镜像标签。在 **Stacks → Add stack** 中填写 `privatedrop`。
@@ -81,7 +81,7 @@ curl -fsS http://127.0.0.1:18790/healthz
 
 ### 继续使用 ARM64 离线包升级
 
-如果另有 ARM64 离线镜像和软路由 Stack，在 Images → Import 上传 `privatedrop-0.5.3-arm64.tar.gz`。打开原有 Stack 的 Editor，将 app 服务的镜像改为 `privatedrop:0.5.3-arm64`，保留 `platform: linux/arm64`、`pull_policy: never`、原来的设备地址、端口、启动命令及数据卷。点 Update the stack，关闭重新拉取镜像。如果使用 Lucky 与 Tunnel 双入口，请保留原来的 18790 和 18791 两条映射及完整启动命令，只改镜像标签。容器健康后刷新各端页面。不要把这个 Stack 替换成默认的仅本机配置。
+如果另有 ARM64 离线镜像和软路由 Stack，在 Images → Import 上传 `privatedrop-0.6.0-arm64.tar.gz`。打开原有 Stack 的 Editor，将 app 服务的镜像改为 `privatedrop:0.6.0-arm64`，保留 `platform: linux/arm64`、`pull_policy: never`、原来的设备地址、端口、启动命令及数据卷。点 Update the stack，关闭重新拉取镜像。如果使用 Lucky 与 Tunnel 双入口，请保留原来的 18790 和 18791 两条映射及完整启动命令，只改镜像标签。容器健康后刷新各端页面。不要把这个 Stack 替换成默认的仅本机配置。
 
 ## HTTPS 与 Cloudflare Tunnel
 
@@ -111,13 +111,21 @@ docker compose -f compose.yaml -f tunnel.example.yaml up -d
 
 在 Tunnel 路由中把上游设为 `http://privatedrop-web:8787`。容器重建可能丢失手工连接，请在原 cloudflared 的 Compose 定义中持久保留此外部网络。此后更新应用也要带上两个 -f 参数。不要让无关容器加入。若连接器在另一台机器，先准备受限的内网接入或把专用连接器放到同机，不能直接使用这里的回环地址。
 
-**建议先设访问限制再开放域名。** 公共 Tunnel 主机名本身不等于访问控制。可在 Cloudflare Access 为整个子域名设仅本人可登录的策略，身份提供方开启多因素认证，先在各台设备的浏览器完成登录。会话到期时重新打开正式网址登录。若 API 被重定向到登录页，刷新恢复会话，不要给 API 单独设公开绕过。检查请求头 Authorization、X-Private-Drop 能到达服务端，允许 GET、POST、PUT、DELETE。该版本用 HTTPS 短轮询和约 4 MiB 的分块，代理的单请求限制应至少 5 MiB。无需新增 VPN。
+**建议先设访问限制再开放域名。** 公共 Tunnel 主机名本身不等于访问控制。可在 Cloudflare Access 为整个子域名设仅本人可登录的策略，身份提供方开启多因素认证，先在各台设备的浏览器完成登录。会话到期时重新打开正式网址登录。若 API 被重定向到登录页，刷新恢复会话，不要给 API 单独设公开绕过。检查请求头 Authorization、X-Private-Drop 能到达服务端，允许 GET、POST、PUT、DELETE。附件使用约 4 MiB 的分块，代理的单请求限制应至少 5 MiB。无需新增 VPN。
 
 为此子域名禁用额外的 HTML/JS 重写、脚本注入和强制缓存。保留应用的 CSP 和 no-store 响应头。不要记录请求正文、授权头、Cookie 或配对信息。若有其他合规访问入口，也可使用只对本人可达的 HTTPS 反向代理。外部网络、域名和 Cloudflare 配置没有随包自动部署。
 
+## 消息同步与延迟
+
+- **发送文字**　点击发送后，本机立即显示「发送中」。服务器确认后同步到消息列表。若请求失败，文字会放回输入框。断网时请先确认消息是否已经到达，再决定是否重发。
+- **实时更新**　主站和局域网入口共用原有端口。请让反向代理保留原始 Host，支持同源 `/api/live` 的 WebSocket 升级。这个路径沿用主站的访问控制，无须放行额外端口，也不用改 IPv6 附件入口。若升级失败，页面会自动轮询并重试连接。
+- **同步历史**　正常收发只补齐新增消息。若服务器重启、修改收藏、删除消息、设备变动或错过超过 40 条新增记录，会重新读取所需的历史页。搜索条件仍留在设备上。
+- **查看延迟**　打开「网络与连接」可查看实时或轮询状态。每条可用线路最多取 3 次 HTTP 请求耗时的平均值，首次有效探测后即可决定附件线路。读数包括网络往返和服务响应，实际传输速度也受两端带宽、磁盘及设备性能影响。
+- **传输大文件**　按请求耗时、设备内存和省流量设置，每个文件并行处理 1 至 3 个分块，预览最多预取 2 块。下载按顺序输出。上传需要重试时，后续分块改为串行。无需让下载流量经过 VPN。
+
 ## 附件智能选路
 
-0.5.3 保留原来的登录网址和配对身份。**已有部署可以只更新镜像**，未配置专用入口时显示「主站」。如需自动分流，可使用下方的三入口配置。
+0.6.0 保留原来的登录网址和配对身份。**已有部署可以只更新镜像**，未配置专用入口时显示「主站」。如需自动分流，可使用下方的三入口配置。
 
 ### 在浏览器中使用
 
@@ -189,7 +197,7 @@ curl -6 --noproxy '*' -fsS -H 'Origin: https://drop.example.com' https://drop6.e
 - **原图与视频**　点击图片按钮、回形针或拖放文件，确认后点发送。在对话或预览里长按图片，选「保存原图」或「复制图片」。原图按原文件下载，保存位置由浏览器决定。支持的影片可按范围解密播放。若浏览器不支持某种编码，下载原文件播放。小于等于 24 MiB 的受支持图片会随滚动尝试加载原图预览，使用移动数据时请留意流量。
 - **传输状态**　发送和下载文件时，输入框上方显示进度与本次传输的平均速度。下载进度按已解密的数据统计，实际落盘结果请查看浏览器下载列表。续传时，已完成分块计入百分比，但不重复计入上传速度。
 - **上传恢复**　按 4 MiB 切块，支持暂停、重试。重开页面时可重新选择同一个原文件，核对已传分块后继续。每个浏览器只保留最近一份未完成上传的恢复记录。未完成的服务器分块在约 24 小时无进展后清理。添加或移除设备会使待传任务失效，请先完成正在进行的传输。
-- **后台限制**　页面在前台时约每 2.2 秒检查更新。关闭应用、系统冻结网页或手机锁屏时不保证实时到达、大文件持续上传或后台通知。对方已发出的消息可在联网后补收。当前版本没有原生系统分享目标或后台同步代理。流式下载需要 Service Worker，无法启用时下载上限为 96 MiB。优先用新版 Chrome 或 Edge。
+- **后台限制**　前台页面收到实时通知后拉取更新，约每 20 秒核对一次状态。实时连接不可用时约每 2.2 秒轮询一次。关闭应用、系统冻结网页或手机锁屏时不保证实时到达、大文件持续上传或后台通知。对方已发出的消息可在联网后补收。当前版本没有原生系统分享目标或后台同步代理。流式下载需要 Service Worker，无法启用时下载上限为 96 MiB。优先用新版 Chrome 或 Edge。
 
 ### 保留消息与移除设备
 
@@ -272,7 +280,7 @@ curl -6 --noproxy '*' -fsS -H 'Origin: https://drop.example.com' https://drop6.e
 
 使用 GHCR 时按 [Portainer 更新步骤](#portainer)操作。以下是本地镜像的升级方法。
 
-从 0.1.0、0.2.0、0.3.x、0.4.0、0.4.1、0.4.2、0.5.0、0.5.1 或 0.5.2 升级时，请先备份数据卷和原有配置。保持原 Compose 项目名、数据卷名、端口、环境变量和域名。用新版安装包中的镜像或本地构建的镜像替换旧版，将原有 Compose 的镜像标签改为 `privatedrop:0.5.3`，更新原 Stack 或执行 `docker compose up -d`。启动后刷新各端所有标签页，仍使用原网址和浏览器时无需重新配对。启用应用锁前请关闭旧版本页面。完成主设备转让后，请使用 0.4.0 或更新版本。旧版无法读取转让时生成的主设备密钥包。回滚数据卷也会恢复备份时的旧设备权限和恢复码，请谨慎处理。
+从 0.1.0、0.2.0、0.3.x、0.4.0、0.4.1、0.4.2、0.5.0、0.5.1、0.5.2 或 0.5.3 升级时，请先备份数据卷和原有配置。保持原 Compose 项目名、数据卷名、端口、环境变量和域名。用新版安装包中的镜像或本地构建的镜像替换旧版，将原有 Compose 的镜像标签改为 `privatedrop:0.6.0`，更新原 Stack 或执行 `docker compose up -d`。启动后刷新各端所有标签页，仍使用原网址和浏览器时无需重新配对。启用应用锁前请关闭旧版本页面。完成主设备转让后，请使用 0.4.0 或更新版本。旧版无法读取转让时生成的主设备密钥包。回滚数据卷也会恢复备份时的旧设备权限和恢复码，请谨慎处理。
 
 ### 备份与恢复
 
@@ -291,7 +299,7 @@ tar -tzf privatedrop-backup.tar.gz
 ## 验收与开发
 
 - 用手机移动网络发送一条无敏感信息的消息、一张图片和一段小视频，再由电脑下载原文件。测试切断网络、重新联网、移除测试设备。首次测试请避免使用密码或真实隐私文件。
-- 本地开发需要 Node 24。无需 npm install。在项目目录运行 `node --test tests/*.test.mjs` 可使用临时目录执行一次集成测试。运行 `node server.mjs` 可从本机 localhost:8787 打开开发实例，开发数据目录默认为 ./data。不要把开发目录与正式实例混用。
+- 本地开发需要 Node 24。先运行 `npm ci --ignore-scripts` 安装锁定的运行依赖。在项目目录运行 `node --test tests/*.test.mjs` 可使用临时目录执行一次集成测试。运行 `node server.mjs` 可从本机 localhost:8787 打开开发实例，开发数据目录默认为 ./data。不要把开发目录与正式实例混用。
 - 也可运行 `docker compose -f compose.yaml -f build.yaml up -d --build` 从源码重建。基础镜像已固定摘要，更新时需主动检查新的安全修复并复测。
 - QR 生成器来自 qrcode-terminal 0.12.0 内的 QRCode for JavaScript，授权和修改说明见 [QR-LICENSE.txt](QR-LICENSE.txt)、[public/qr.js](public/qr.js)。扫码解码器来自 jsQR 1.4.0（Apache-2.0），使用上游原始 dist/jsQR.js，见 [JSQR-LICENSE.txt](JSQR-LICENSE.txt)。浏览器不会从第三方网站拉取 JS、字体或二维码。
 
@@ -307,6 +315,6 @@ tar -tzf privatedrop-backup.tar.gz
 
 ## 发布镜像
 
-维护者将 `package.json` 和部署配置更新到一致的版本并合入 `main` 后，推送对应的稳定版 Git 标签（格式为 `v主版本.次版本.修订号`）。[发布流程](.github/workflows/image.yml)会检查版本、运行测试并启动两种架构的容器。检查通过后发布版本标签，只有最高的稳定版本还会更新 `latest`。普通提交不会触发发布。若要补发，在 **Actions → Publish Docker image → Run workflow** 选择 `main`，输入已存在的版本标签（如 `v0.5.3`）。构建使用标签对应的源码。
+维护者将 `package.json` 和部署配置更新到一致的版本并合入 `main` 后，推送对应的稳定版 Git 标签（格式为 `v主版本.次版本.修订号`）。[发布流程](.github/workflows/image.yml)会检查版本、运行测试并启动两种架构的容器。检查通过后发布版本标签，只有最高的稳定版本还会更新 `latest`。普通提交不会触发发布。若要补发，在 **Actions → Publish Docker image → Run workflow** 选择 `main`，输入已存在的版本标签（如 `v0.6.0`）。构建使用标签对应的源码。
 
 首次发布到新账号时，请在 GitHub Packages 中单独确认镜像包的可见性，再测试匿名拉取。

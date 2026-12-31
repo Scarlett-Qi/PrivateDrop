@@ -196,14 +196,24 @@ export async function routedChunk(io, token, id, i, signal, primary, decode, cip
         io.grant.method !== method ||
         io.grant.target !== target
       ) {
-        const { grant, ttl } = await api('grant', {
-          token,
-          body: { id, method },
-          signal: timeout(6000),
-        });
-        if (!/^[A-Za-z0-9_-]{43}$/.test(grant)) throw Error('直连授权失败');
-        io.grant = { grant, until: started + ttl - 15000, id, method, target };
+        const scope = [target, method, id].join('/');
+        if (io.pendingGrant?.scope !== scope) {
+          const promise = api('grant', { token, body: { id, method }, signal: timeout(6000) }).then(
+            ({ grant, ttl }) => {
+              if (!/^[A-Za-z0-9_-]{43}$/.test(grant)) throw Error('直连授权失败');
+              return { grant, until: started + ttl - 15000, id, method, target };
+            },
+          );
+          io.pendingGrant = { scope, promise };
+        }
+        const pending = io.pendingGrant;
+        try {
+          io.grant = await pending.promise;
+        } finally {
+          if (io.pendingGrant === pending) io.pendingGrant = null;
+        }
       }
+      signal?.throwIfAborted();
       if (io.plan.direct !== target) {
         if (io.plan.active === 'blocked')
           throw Object.assign(Error('当前线路受限'), { status: 409 });

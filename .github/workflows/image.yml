@@ -47,8 +47,8 @@ jobs:
 
       - name: Run tests with the Dockerfile's Node version
         run: |
-          base=$(awk '/^FROM / {print $2; exit}' Dockerfile)
-          docker run --rm --network none -v "$PWD:/src:ro" -w /src "$base" node --test tests/*.test.mjs
+          docker build -t privatedrop-ci .
+          docker run --rm --network none -v "$PWD/tests:/app/tests:ro" privatedrop-ci node --test tests/*.test.mjs
 
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:

@@ -1,3 +1,4 @@
+import { windowSize } from './parallel.js';
 import { api } from './core.js';
 
 export const labels = {
@@ -37,10 +38,30 @@ export function network(getToken, render) {
     checkedAt = 0;
   let failed = false,
     pending;
+  const samples = { primary: [], direct: [] };
+  function reset() {
+    samples.primary.length = samples.direct.length = 0;
+  }
+  function record(list, ms) {
+    if (ms == null) {
+      list.length = 0;
+      return ms;
+    }
+    list.push(ms);
+    if (list.length > 3) list.shift();
+    return Math.max(1, Math.round(list.reduce((sum, n) => sum + n, 0) / list.length));
+  }
   function snapshot() {
     const primary = config?.primary || 'origin';
     const plan = planFor(mode, primary, directMs != null ? config.direct : '');
+    plan.width = windowSize(
+      plan.direct ? directMs : primaryMs,
+      navigator.connection,
+      navigator.deviceMemory,
+    );
     return {
+      primaryCount: samples.primary.length,
+      directCount: samples.direct.length,
       mode,
       plan,
       primary,
@@ -62,62 +83,73 @@ export function network(getToken, render) {
     generation++;
     checking = false;
     config = next;
+    reset();
     primaryMs = directMs = undefined;
     checkedAt = 0;
     failed = false;
     update();
     return true;
   }
-  async function check(manual = false) {
-    if (!getToken() || !config) return;
+  async function probe(target, instance) {
+    const start = performance.now();
+    try {
+      const res = await fetch(target + '/probe', {
+        cache: 'no-store',
+        credentials: 'omit',
+        redirect: 'error',
+        referrerPolicy: 'no-referrer',
+        signal: AbortSignal.timeout(2600),
+      });
+      if (!res.ok || (await res.json()).instance !== instance) throw Error();
+      return performance.now() - start;
+    } catch {
+      return null;
+    }
+  }
+  async function check(manual, repeat, release) {
     const id = ++generation;
     checking = true;
     checkedAt = Date.now();
+    if (repeat) reset();
     update();
-    const start = performance.now();
-    const next = await api('route', { token: getToken(), signal: AbortSignal.timeout(4000) }).catch(
-      () => null,
-    );
-    if (id !== generation || !getToken()) return;
-    primaryMs = next ? Math.max(1, Math.round(performance.now() - start)) : null;
-    if (next) {
-      if (
-        next.primary !== config.primary ||
-        next.instance !== config.instance ||
-        next.direct !== config.direct
-      ) {
-        directMs = undefined;
-        config = next;
-        update();
+    for (let i = 0; i < (repeat ? 3 : 1); i++) {
+      const target = config.direct;
+      const testDirect =
+        target &&
+        (manual || mode === 'prefer' || (mode === 'auto' && config.primary !== 'lan')) &&
+        (!i || !failed);
+      const start = performance.now();
+      const [main, latency] = await Promise.all([
+        api('route', { token: getToken(), signal: AbortSignal.timeout(4000) }).then(
+          (next) => ({ next, ms: performance.now() - start }),
+          () => null,
+        ),
+        testDirect ? probe(target, config.instance) : undefined,
+      ]);
+      if (id !== generation || !getToken()) return;
+      if (main && adopt(main.next)) {
+        refresh();
+        return;
       }
-    }
-    const target = config.direct;
-    let latency;
-    if (target && (manual || mode === 'prefer' || (mode === 'auto' && config.primary !== 'lan'))) {
-      const t = performance.now();
-      try {
-        const res = await fetch(target + '/probe', {
-          cache: 'no-store',
-          credentials: 'omit',
-          redirect: 'error',
-          referrerPolicy: 'no-referrer',
-          signal: AbortSignal.timeout(2600),
-        });
-        if (!res.ok || (await res.json()).instance !== config.instance) throw Error();
-        latency = Math.max(1, Math.round(performance.now() - t));
-      } catch {
-        latency = null;
+      primaryMs = record(samples.primary, main?.ms ?? null);
+      if (testDirect || !i) {
+        directMs = record(samples.direct, latency);
+        failed = latency === null;
       }
+      release(); // Transfers only wait for the first routing decision.
+      update();
+      if (!main) break;
     }
-    if (id !== generation || !getToken()) return;
-    directMs = latency;
-    failed = latency === null;
     checking = false;
     update();
   }
-  function refresh(manual = false) {
-    pending = check(manual);
-    return pending;
+  function refresh(manual = false, repeat = manual) {
+    if (!getToken() || !config) return;
+    let release;
+    pending = new Promise((done) => {
+      release = done;
+    });
+    return check(manual, repeat, release).finally(release);
   }
   function observe(next) {
     if (!next) return;
@@ -135,6 +167,7 @@ export function network(getToken, render) {
     generation++;
     checkedAt = Date.now();
     checking = false;
+    samples.direct.length = 0;
     directMs = null;
     failed = true;
     update();
@@ -150,7 +183,8 @@ export function network(getToken, render) {
   }
   function changed() {
     if (!getToken() || !config) return;
-    directMs = undefined;
+    reset();
+    primaryMs = directMs = undefined;
     update();
     refresh();
   }
