@@ -35,7 +35,7 @@
 
 **Portainer** 可直接使用 [GHCR 镜像](https://github.com/Scarlett-Qi/PrivateDrop/pkgs/container/privatedrop) `ghcr.io/scarlett-qi/privatedrop:latest`，自动匹配 Linux amd64 和 arm64。新建 Stack 使用 [compose.ghcr.yaml](compose.ghcr.yaml)，已有部署请按[更新说明](GUIDE.md#portainer)保留原配置。IPv6 直连默认关闭，启用前请阅读[专用入口配置](GUIDE.md#附件智能选路)。
 
-**升级到 v0.6.1**　保留原 Stack、数据卷和域名，拉取新镜像后刷新各设备的页面。打开「空间设置 → [界面主题](preview/layout-settings.png)」即可切换新布局，原配色和深浅模式会保留。
+**升级到 v0.6.2**　保留原 Stack、数据卷和域名，拉取新镜像后刷新各设备的页面。经典、浮光、手账和紧凑布局以及品牌图标/插画现已更深地跟随主题色，Telegram 和 WhatsApp 保持原有观感，原配色和深浅模式会保留。
 
 **从源码安装**时，在 Ubuntu 服务器上准备好 Git、Docker Engine 和支持 `--wait` 的 Docker Compose v2。构建时需能访问基础镜像和 npm 仓库。
 

@@ -67,23 +67,31 @@
   background: color-mix(in srgb, #edbc70 20%, var(--canvas));
 }
 
+/* 经典 — lightly tinted chrome so switching colors shifts the whole frame. */
+:root:is([data-layout='classic'], :not([data-layout])) {
+  & aside,
+  & header {
+    background: color-mix(in srgb, var(--accent) 4%, var(--surface));
+  }
+}
+
 /* 浮光 — freestanding panels, a two-column launcher and device avatars. */
 :root[data-layout='float'] {
-  --glass: color-mix(in srgb, var(--surface) 84%, transparent);
-  --shine: color-mix(in srgb, var(--surface) 80%, var(--tint-edge));
+  --glass: color-mix(in srgb, var(--bg) 86%, transparent);
+  --shine: color-mix(in srgb, var(--surface) 64%, var(--tint-edge));
   --elevation: 0 8px 28px #102c4610, 0 2px 5px #102c4606;
   --pool:
     radial-gradient(
       ellipse at 7% 4%,
-      color-mix(in srgb, var(--accent) 18%, transparent),
+      color-mix(in srgb, var(--accent) 30%, transparent),
       transparent 54%
     ),
     radial-gradient(
       ellipse at 93% 90%,
-      color-mix(in srgb, var(--accent) 14%, transparent),
+      color-mix(in srgb, var(--accent) 24%, transparent),
       transparent 53%
     ),
-    radial-gradient(ellipse at 86% 2%, #99a2ff21, transparent 54%), var(--canvas);
+    radial-gradient(ellipse at 86% 2%, #99a2ff21, transparent 54%), var(--bg);
   & #shell,
   & #gate {
     background: var(--pool);
@@ -313,7 +321,7 @@
   @media (max-width: 740px) {
     & #rail {
       border-radius: 0 25px 25px 0;
-      background: var(--surface);
+      background: var(--bg);
     }
     & header {
       margin: 10px 9px 0;
@@ -358,13 +366,17 @@
 
 /* 手账 — ruled paper, punched binding, tab markers and taped notes. */
 :root[data-layout='journal'] {
-  --sheet: color-mix(in srgb, var(--canvas) 91%, #d9a454);
-  --note: color-mix(in srgb, var(--surface) 96%, #efb55c);
-  --rule: color-mix(in srgb, var(--sub) 13%, transparent);
-  --binding: color-mix(in srgb, var(--sub) 43%, var(--sheet));
+  --sheet: color-mix(in srgb, color-mix(in srgb, var(--accent) 9%, var(--canvas)) 93%, #d9a454);
+  --note: color-mix(in srgb, color-mix(in srgb, var(--accent) 4%, var(--surface)) 97%, #efb55c);
+  --rule: color-mix(in srgb, var(--accent) 14%, color-mix(in srgb, var(--sub) 12%, transparent));
+  --binding: color-mix(
+    in srgb,
+    var(--accent) 26%,
+    color-mix(in srgb, var(--sub) 38%, var(--sheet))
+  );
   --tape:
     repeating-linear-gradient(115deg, #fff2 0 3px, transparent 3px 6px),
-    color-mix(in srgb, var(--accent) 32%, var(--note));
+    color-mix(in srgb, var(--accent) 48%, var(--note));
   --serif: Georgia, 'Songti SC', 'Noto Serif CJK SC', SimSun, serif;
   --ruled: repeating-linear-gradient(transparent 0 29px, var(--rule) 29px 30px);
   & #shell,
@@ -452,7 +464,7 @@
     min-width: min(202px, 88%);
   }
   & .mine {
-    background: color-mix(in srgb, var(--accent) 11%, var(--note));
+    background: color-mix(in srgb, var(--accent) 20%, var(--note));
   }
   & .post::before {
     content: '';
@@ -555,7 +567,10 @@
 /* 紧凑 — single-column log with aligned metadata and inline actions. */
 :root[data-layout='compact'] {
   & #shell {
-    background: var(--surface);
+    background: color-mix(in srgb, var(--accent) 2%, var(--surface));
+  }
+  & header {
+    background: color-mix(in srgb, var(--accent) 4%, var(--surface));
   }
   & #rail {
     padding: 17px 10px;
@@ -565,7 +580,8 @@
     font-size: 18px;
     margin: 0 6px 23px;
   }
-  & .brand img {
+  & .brand img,
+  & .brand .logo {
     width: 28px;
     height: 28px;
   }

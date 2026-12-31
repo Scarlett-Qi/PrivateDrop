@@ -1580,7 +1580,7 @@ function render(bottom = false) {
     const first = !all.length && !tab && !active;
     const incomplete = active && hasMore;
     html +=
-      '<div class="empty"><img src="/flight.svg" alt=""><h2>' +
+      '<div class="empty"><svg class="flight" aria-hidden="true" viewBox="0 0 420 240" fill="none"><defs><linearGradient id="flEmptyA" x1="0" y1="0" x2=".5" y2="1"><stop style="stop-color:var(--fl-top-a)"/><stop offset="1" style="stop-color:var(--fl-top-b)"/></linearGradient><linearGradient id="flEmptyB" x1="0" y1="0" x2=".6" y2="1"><stop style="stop-color:var(--fl-mid-a)"/><stop offset="1" style="stop-color:var(--fl-mid-b)"/></linearGradient></defs><g style="stroke:var(--fl-line)" opacity=".27"><circle cx="224" cy="120" r="112"/><circle cx="224" cy="120" r="84"/></g><path d="M-2 185C74 225 160 171 121 141 86 116 69 196 133 196 170 196 184 161 199 144" style="stroke:var(--fl-line)" stroke-dasharray="5 7" stroke-linecap="round" stroke-width="2.5"/><path d="M116 89 335 34 201 137Z" fill="url(#flEmptyA)"/><path d="M201 137 335 34 216 194Z" fill="url(#flEmptyB)"/><path d="m216 194 12-52 107-108Z" style="fill:var(--fl-deep)"/><path d="M228 142 335 34 277 193Z" fill="url(#flEmptyA)"/><g style="fill:var(--fl-line)"><path d="m83 56 3 10 10 3-10 3-3 10-3-10-10-3 10-3zM349 145l3 9 9 3-9 3-3 9-3-9-9-3 9-3z"/><circle cx="170" cy="39" r="3"/><circle cx="379" cy="85" r="3"/><circle cx="190" cy="211" r="2"/></g></svg><h2>' +
       (first
         ? '把第一条消息发给自己'
         : incomplete
