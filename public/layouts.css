@@ -1,7 +1,7 @@
 /* Classic is the base stylesheet. Each alternative shares its palette and controls. */
 .layouts {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: clamp(5px, 2vw, 10px);
 }
 #appearance .layouts label {
@@ -11,6 +11,12 @@
   border: 1px solid var(--line);
   border-radius: 12px;
   min-width: 0;
+}
+@media (max-width: 374px) {
+  #appearance .layouts label {
+    font-size: 12px;
+    padding-inline: 2px;
+  }
 }
 .layouts label:hover {
   background: var(--muted);
@@ -47,6 +53,7 @@
 }
 .layout-preview {
   width: 100%;
+  max-width: 104px;
   height: auto;
   border-radius: 7px;
   color: var(--accent);

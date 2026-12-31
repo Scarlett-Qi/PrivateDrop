@@ -27,7 +27,7 @@
 | 📦 大文件 | 分块并行上传，按顺序解密下载。可查看速度、暂停和续传。 |
 | 🌐 [智能选路](GUIDE.md#附件智能选路) | 在家优先走局域网，外网可用 IPv6 直传加密附件。直连失败时，当前分块自动改走主站。 |
 | 📱 设备管理 | 扫码配对，修改名称和图标，移除设备或转让主设备。 |
-| 🎨 个性化 | 在「空间设置」切换经典、[浮光](preview/layout-float.png)、[手账](preview/layout-journal.png)和[紧凑](preview/layout-compact.png)布局。每套都支持自定义颜色和深浅模式。 |
+| 🎨 个性化 | 在「空间设置」切换经典、[浮光](preview/layout-float.png)、[手账](preview/layout-journal.png)、[紧凑](preview/layout-compact.png)、[Telegram](preview/layout-telegram.png) 和 [WhatsApp](preview/layout-whatsapp.png) 六种布局。每套都支持自定义颜色和深浅模式。 |
 
 在 **Android Chrome、Windows Chrome / Edge、Linux Chrome / Chromium** 中打开即可使用，也可以安装到桌面。手机传大文件时请保持页面在前台。
 
@@ -35,7 +35,7 @@
 
 **Portainer** 可直接使用 [GHCR 镜像](https://github.com/Scarlett-Qi/PrivateDrop/pkgs/container/privatedrop) `ghcr.io/scarlett-qi/privatedrop:latest`，自动匹配 Linux amd64 和 arm64。新建 Stack 使用 [compose.ghcr.yaml](compose.ghcr.yaml)，已有部署请按[更新说明](GUIDE.md#portainer)保留原配置。IPv6 直连默认关闭，启用前请阅读[专用入口配置](GUIDE.md#附件智能选路)。
 
-**升级到 v0.6.0**　保留原 Stack、数据卷和域名，拉取新镜像后刷新各设备的页面。点顶部线路标识可查看消息同步方式和平均请求耗时。[查看反向代理说明](GUIDE.md#消息同步与延迟)
+**升级到 v0.6.1**　保留原 Stack、数据卷和域名，拉取新镜像后刷新各设备的页面。打开「空间设置 → [界面主题](preview/layout-settings.png)」即可切换新布局，原配色和深浅模式会保留。
 
 **从源码安装**时，在 Ubuntu 服务器上准备好 Git、Docker Engine 和支持 `--wait` 的 Docker Compose v2。构建时需能访问基础镜像和 npm 仓库。
 

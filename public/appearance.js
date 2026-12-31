@@ -18,6 +18,8 @@
     ['float', '浮光'],
     ['journal', '手账'],
     ['compact', '紧凑'],
+    ['telegram', 'Telegram'],
+    ['whatsapp', 'WhatsApp'],
   ]);
   const storageKey = 'privatedrop.appearance.v1';
   const darkSystem = matchMedia('(prefers-color-scheme: dark)');
@@ -129,6 +131,10 @@
         '<rect fill="var(--surface)" x="4" y="4" width="21" height="52" rx="6"/><path stroke="currentColor" stroke-width="7" stroke-dasharray="7 2" d="M7 15h16M7 24h16" opacity=".35"/><rect x="7" y="12" width="7" height="7" rx="2"/><rect fill="var(--surface)" x="29" y="4" width="63" height="10" rx="5"/><circle cx="34" cy="24" r="4"/><rect fill="var(--surface)" x="40" y="19" width="27" height="10" rx="5"/><rect x="54" y="32" width="36" height="10" rx="5"/><rect fill="var(--surface)" x="31" y="46" width="59" height="10" rx="5"/><circle cx="84" cy="51" r="3.5"/>',
       journal:
         '<path stroke="currentColor" opacity=".17" d="M0 10H96M0 20H96M0 30H96M0 40H96M0 50H96"/><path fill="var(--surface)" d="M0 0h23v60H0zM31 12h33v15H31zM30 47h60v9H30z"/><path stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-dasharray="1 7" d="M23 5v52"/><path d="M4 9h15v6H4zM41 10h13v4H41zM51 29h38v15H51z"/><path stroke="var(--ink)" stroke-width="2" d="M56 35h25M56 39h15"/><path stroke="var(--sub)" stroke-width="2" d="M5 21h12M5 29h11M5 37h9M36 19h20M36 23h12"/>',
+      telegram:
+        '<path fill="var(--surface)" d="M0 0h23v60H0zM24 0h72v11H24z"/><circle cx="31" cy="5.5" r="4" fill="#349adb"/><path stroke="currentColor" stroke-width="2" d="M38 5h16M11 10h9M11 21h7M11 32h9"/><circle cx="6" cy="10" r="3.5" fill="#349adb"/><circle cx="6" cy="21" r="3.5" fill="#e59c43"/><circle cx="6" cy="32" r="3.5" fill="#8d70db"/><rect fill="var(--surface)" x="31" y="16" width="35" height="12" rx="5"/><rect fill="var(--my-bubble)" x="51" y="31" width="39" height="11" rx="5"/><path stroke="currentColor" stroke-width="2" d="M35 21h12M55 36h20"/><rect fill="var(--surface)" x="31" y="46" width="47" height="10" rx="4"/><circle cx="85" cy="51" r="5"/>',
+      whatsapp:
+        '<path fill="var(--surface)" d="M0 0h23v60H0zM24 46h72v14H24zM30 16h34v12H33v-9Z"/><path fill="#087664" d="M0 0h96v11H0z"/><path stroke="white" stroke-width="2" d="M30 6h20M5 6h12"/><rect x="3" y="15" width="17" height="6" rx="3"/><path stroke="var(--sub)" stroke-width="2" d="M5 26h14M5 32h10M37 22h19"/><path fill="var(--my-bubble)" d="M51 31h40l-3 3v9H51z"/><path stroke="currentColor" stroke-width="2" d="M55 36h17M77 40h7"/><rect fill="var(--muted)" x="28" y="49" width="63" height="8" rx="4"/><circle cx="86" cy="53" r="3.5" fill="#0a9966"/>',
       compact:
         '<path fill="var(--surface)" d="M0 0h96v60H0z"/><path fill="var(--tint)" d="M0 0h18v60H0zM18 0h78v9H18zM18 49h78v11H18z"/><path stroke="currentColor" stroke-width="3" d="M3 6h11M22 15h8M22 25h8M22 35h8M22 45h8M82 54h10"/><path stroke="var(--sub)" stroke-width="2" d="M35 15h34M35 25h44M35 35h26M35 45h38M4 14h9M4 21h9M4 28h9"/>',
     };

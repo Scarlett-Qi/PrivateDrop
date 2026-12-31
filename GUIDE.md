@@ -31,7 +31,7 @@ curl -fsS http://127.0.0.1:18790/healthz
 Git 仓库中不含镜像。如果另有包含镜像的离线部署包，可以改用以下命令。
 
 ```bash
-unzip PrivateDrop-0.6.0.zip
+unzip PrivateDrop-0.6.1.zip
 cd PrivateDrop
 sh install.sh
 docker compose ps
@@ -51,7 +51,7 @@ curl -fsS http://127.0.0.1:18790/healthz
 | 标签 | 适用场景 |
 | --- | --- |
 | `ghcr.io/scarlett-qi/privatedrop:latest` | 手动重新拉取时更新到最新稳定版 |
-| `ghcr.io/scarlett-qi/privatedrop:0.6.0` | 固定在指定版本，升级时手动修改版本号 |
+| `ghcr.io/scarlett-qi/privatedrop:0.6.1` | 固定在指定版本，升级时手动修改版本号 |
 
 **新建 Stack**　进入 **Stacks → Add stack → Web editor**，粘贴 [compose.ghcr.yaml](compose.ghcr.yaml) 并部署。默认入口只允许宿主机访问。容器健康后，在 Console 选 `/bin/sh`，执行 `cat /data/setup-code`，再按[访问配置](#https-与-cloudflare-tunnel)设置 HTTPS。
 
@@ -72,7 +72,7 @@ curl -fsS http://127.0.0.1:18790/healthz
 
 无法连接 GHCR 时，可选择以下方式准备本地镜像。
 
-- **从源码构建**　按照上面的步骤克隆仓库并进入目录，执行 `docker build -t privatedrop:0.6.0 .`。用 Portainer 部署时跳过 `sh install.sh`。
+- **从源码构建**　按照上面的步骤克隆仓库并进入目录，执行 `docker build -t privatedrop:0.6.1 .`。用 Portainer 部署时跳过 `sh install.sh`。
 - **导入本地镜像**　如有离线包，在 **Images → Import** 导入对应架构的镜像。也可在 x86_64 主机运行 `docker load -i privatedrop-amd64.tar.gz`。不要把 amd64 镜像直接部署到 ARM64 主机。
 
 1. 在 **Images** 确认镜像标签。在 **Stacks → Add stack** 中填写 `privatedrop`。
@@ -81,7 +81,7 @@ curl -fsS http://127.0.0.1:18790/healthz
 
 ### 继续使用 ARM64 离线包升级
 
-如果另有 ARM64 离线镜像和软路由 Stack，在 Images → Import 上传 `privatedrop-0.6.0-arm64.tar.gz`。打开原有 Stack 的 Editor，将 app 服务的镜像改为 `privatedrop:0.6.0-arm64`，保留 `platform: linux/arm64`、`pull_policy: never`、原来的设备地址、端口、启动命令及数据卷。点 Update the stack，关闭重新拉取镜像。如果使用 Lucky 与 Tunnel 双入口，请保留原来的 18790 和 18791 两条映射及完整启动命令，只改镜像标签。容器健康后刷新各端页面。不要把这个 Stack 替换成默认的仅本机配置。
+如果另有 ARM64 离线镜像和软路由 Stack，在 Images → Import 上传 `privatedrop-0.6.1-arm64.tar.gz`。打开原有 Stack 的 Editor，将 app 服务的镜像改为 `privatedrop:0.6.1-arm64`，保留 `platform: linux/arm64`、`pull_policy: never`、原来的设备地址、端口、启动命令及数据卷。点 Update the stack，关闭重新拉取镜像。如果使用 Lucky 与 Tunnel 双入口，请保留原来的 18790 和 18791 两条映射及完整启动命令，只改镜像标签。容器健康后刷新各端页面。不要把这个 Stack 替换成默认的仅本机配置。
 
 ## HTTPS 与 Cloudflare Tunnel
 
@@ -125,7 +125,7 @@ docker compose -f compose.yaml -f tunnel.example.yaml up -d
 
 ## 附件智能选路
 
-0.6.0 保留原来的登录网址和配对身份。**已有部署可以只更新镜像**，未配置专用入口时显示「主站」。如需自动分流，可使用下方的三入口配置。
+0.6.1 保留原来的登录网址和配对身份。**已有部署可以只更新镜像**，未配置专用入口时显示「主站」。如需自动分流，可使用下方的三入口配置。
 
 ### 在浏览器中使用
 
@@ -248,7 +248,7 @@ curl -6 --noproxy '*' -fsS -H 'Origin: https://drop.example.com' https://drop6.e
 
 「我的传输」显示全部消息。「图片与视频」显示照片、视频等媒体。「文件」显示文档、压缩包、音频等其他附件。分类由浏览器解密后判断，旧消息也会按新规则显示，不会额外保存一份附件。分类和预览能力相互独立，部分格式需要下载后查看。
 
-**界面主题**　打开「空间设置 → 界面主题」，手机端先点左上角菜单。点缩略图即可切换，草稿和待发送的附件都会保留。升级后默认使用经典布局，每台设备可以单独选择。
+**界面主题**　打开「空间设置 → 界面主题」，手机端先点左上角菜单。点缩略图即可切换，草稿和待发送的附件都会保留。已有浏览器保留上次选择，新浏览器默认使用经典布局。
 
 | 主题 | 布局 |
 | --- | --- |
@@ -256,6 +256,10 @@ curl -6 --noproxy '*' -fsS -H 'Origin: https://drop.example.com' https://drop6.e
 | [浮光](preview/layout-float.png) | 导航分成四个方块，设备图标显示在气泡旁边 |
 | [手账](preview/layout-journal.png) | 横线纸背景，每条消息像一张贴在纸上的便签 |
 | [紧凑](preview/layout-compact.png) | 按行排列消息，方便快速查找和下载附件 |
+| [Telegram](preview/layout-telegram.png) | 渐变天空、圆形导航图标、独立发送键。桌面端把常用操作放在气泡旁边。可搭配海洋蓝。[手机深色预览](preview/telegram-dark.png) |
+| [WhatsApp](preview/layout-whatsapp.png) | 深绿顶栏、手绘底纹、尖角气泡，时间和操作在消息底部。可搭配松石绿。[手机深色预览](preview/whatsapp-dark.png) |
+
+这两款主题只改变 PrivateDrop 的界面。图案随应用提供，消息仍由自己的 PrivateDrop 服务传输，无需关联其他聊天账号。
 
 [查看手机主题设置](preview/layout-settings.png)
 
@@ -280,7 +284,7 @@ curl -6 --noproxy '*' -fsS -H 'Origin: https://drop.example.com' https://drop6.e
 
 使用 GHCR 时按 [Portainer 更新步骤](#portainer)操作。以下是本地镜像的升级方法。
 
-从 0.1.0、0.2.0、0.3.x、0.4.0、0.4.1、0.4.2、0.5.0、0.5.1、0.5.2 或 0.5.3 升级时，请先备份数据卷和原有配置。保持原 Compose 项目名、数据卷名、端口、环境变量和域名。用新版安装包中的镜像或本地构建的镜像替换旧版，将原有 Compose 的镜像标签改为 `privatedrop:0.6.0`，更新原 Stack 或执行 `docker compose up -d`。启动后刷新各端所有标签页，仍使用原网址和浏览器时无需重新配对。启用应用锁前请关闭旧版本页面。完成主设备转让后，请使用 0.4.0 或更新版本。旧版无法读取转让时生成的主设备密钥包。回滚数据卷也会恢复备份时的旧设备权限和恢复码，请谨慎处理。
+从 0.1.0、0.2.0、0.3.x、0.4.0、0.4.1、0.4.2、0.5.0、0.5.1、0.5.2、0.5.3 或 0.6.0 升级时，请先备份数据卷和原有配置。保持原 Compose 项目名、数据卷名、端口、环境变量和域名。用新版安装包中的镜像或本地构建的镜像替换旧版，将原有 Compose 的镜像标签改为 `privatedrop:0.6.1`，更新原 Stack 或执行 `docker compose up -d`。启动后刷新各端所有标签页，仍使用原网址和浏览器时无需重新配对。启用应用锁前请关闭旧版本页面。完成主设备转让后，请使用 0.4.0 或更新版本。旧版无法读取转让时生成的主设备密钥包。回滚数据卷也会恢复备份时的旧设备权限和恢复码，请谨慎处理。
 
 ### 备份与恢复
 
@@ -315,6 +319,6 @@ tar -tzf privatedrop-backup.tar.gz
 
 ## 发布镜像
 
-维护者将 `package.json` 和部署配置更新到一致的版本并合入 `main` 后，推送对应的稳定版 Git 标签（格式为 `v主版本.次版本.修订号`）。[发布流程](.github/workflows/image.yml)会检查版本、运行测试并启动两种架构的容器。检查通过后发布版本标签，只有最高的稳定版本还会更新 `latest`。普通提交不会触发发布。若要补发，在 **Actions → Publish Docker image → Run workflow** 选择 `main`，输入已存在的版本标签（如 `v0.6.0`）。构建使用标签对应的源码。
+维护者将 `package.json` 和部署配置更新到一致的版本并合入 `main` 后，推送对应的稳定版 Git 标签（格式为 `v主版本.次版本.修订号`）。[发布流程](.github/workflows/image.yml)会检查版本、运行测试并启动两种架构的容器。检查通过后发布版本标签，只有最高的稳定版本还会更新 `latest`。普通提交不会触发发布。若要补发，在 **Actions → Publish Docker image → Run workflow** 选择 `main`，输入已存在的版本标签（如 `v0.6.1`）。构建使用标签对应的源码。
 
 首次发布到新账号时，请在 GitHub Packages 中单独确认镜像包的可见性，再测试匿名拉取。

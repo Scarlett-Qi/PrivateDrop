@@ -1,0 +1,473 @@
+/* Both chat layouts keep the same messages, controls and browser palette. */
+[value='telegram'] + .layout-preview {
+  background: linear-gradient(135deg, #90cdf3, #c1e3ba);
+}
+[value='whatsapp'] + .layout-preview {
+  background: #e6dccd;
+}
+:root[data-mode='dark'] :is([value='telegram'], [value='whatsapp']) + .layout-preview {
+  background: var(--canvas);
+}
+:root:is([data-layout='telegram'], [data-layout='whatsapp']) {
+  & main {
+    isolation: isolate;
+    background: var(--wall);
+  }
+  & main::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: var(--line-art);
+    -webkit-mask: var(--pattern);
+    mask: var(--pattern);
+  }
+  & header {
+    gap: 12px;
+    min-height: 67px;
+    padding: 9px 21px;
+    border: 0;
+    box-shadow: 0 1px 4px #182c3f1a;
+  }
+  & .headline {
+    display: block;
+  }
+  & #title {
+    font-size: 17px;
+    line-height: 1.45;
+  }
+  & #search,
+  & .icon,
+  & .tag,
+  & .action {
+    border-radius: 24px;
+  }
+  & #search {
+    flex: 1;
+    min-width: 0;
+  }
+  & #sync:not(.off) {
+    color: var(--accent);
+  }
+  & .lane {
+    max-width: 820px;
+  }
+  /* Reserve space for both tails within the scrollable lane. */
+  & #feed {
+    padding-inline: 10px;
+  }
+  & .date {
+    width: fit-content;
+    margin: 0 auto 16px;
+    background: var(--surface);
+    box-shadow: 0 1px 3px #0f25341a;
+    padding: 4px 13px;
+    font-weight: 500;
+  }
+  & .post {
+    --paper: var(--surface);
+    position: relative;
+    background: var(--paper);
+    padding: 8px 13px 6px;
+    align-items: stretch;
+    gap: 3px;
+    margin-bottom: 14px;
+    box-shadow: 0 1px 2px #0a263929;
+    min-width: min(150px, 100%);
+  }
+  & .mine {
+    --paper: var(--outgoing);
+  }
+  & .post::after {
+    content: '';
+    position: absolute;
+    background: var(--paper);
+    width: 10px;
+    height: 13px;
+    left: -8px;
+  }
+  & .mine::after {
+    left: auto;
+    right: -8px;
+    transform: scaleX(-1);
+  }
+  & .post .bubble {
+    box-shadow: none;
+    color: var(--text);
+    padding: 0;
+    border: 0;
+    background: none;
+    border-radius: 0;
+    line-height: 1.55;
+  }
+  & .meta {
+    margin: 0;
+    gap: 5px;
+    font-weight: 600;
+    color: color-mix(in srgb, var(--accent) 79%, var(--text));
+  }
+  & .meta time,
+  & .action:not(.gold),
+  & .actions [role='status'],
+  & .filename small {
+    font-weight: 400;
+    color: color-mix(in srgb, var(--sub) 78%, var(--text));
+  }
+  & .meta time {
+    font-size: 11px;
+    padding-left: 7px;
+  }
+  & .post:has(.file) {
+    max-width: min(93%, 346px);
+  }
+  & .bubble.file {
+    width: auto;
+    margin-block: 3px;
+  }
+  & .filecard {
+    padding: 6px 0;
+    gap: 10px;
+  }
+  & .fileicon {
+    padding: 10px;
+  }
+  & .actions {
+    margin: 0;
+    font-size: 12px;
+    gap: 2px;
+    align-self: flex-end;
+  }
+  & .action {
+    padding: 6px 8px;
+  }
+  & .empty {
+    background: var(--surface);
+    border-radius: 20px;
+    box-shadow: 0 2px 9px #15294116;
+    padding: 24px;
+  }
+  & #older {
+    background: var(--surface);
+    padding: 6px 14px;
+    align-self: center;
+    border-radius: 22px;
+  }
+  & .tools {
+    padding: 0;
+    margin: 3px 0;
+    border: none;
+  }
+  & #send {
+    flex: none;
+    width: 42px;
+    padding: 0;
+    border-radius: 50%;
+  }
+  & #send svg {
+    width: 22px;
+    height: 22px;
+  }
+  & #send span,
+  & .tip {
+    display: none;
+  }
+  & #message {
+    width: 0;
+  }
+  & #message::placeholder {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  @media (min-width: 741px) {
+    & #shell {
+      grid-template-columns: clamp(225px, 23vw, 302px) minmax(0, 1fr);
+    }
+    & #rail {
+      padding: 18px 12px;
+    }
+    & aside .brand {
+      margin: 0 8px 20px;
+    }
+    & .action:hover {
+      background: color-mix(in srgb, var(--accent) 12%, var(--paper));
+    }
+  }
+  @media (max-width: 740px) {
+    & header {
+      gap: 6px;
+      padding: 7px 9px;
+      min-height: 61px;
+    }
+    & #title {
+      font-size: 16px;
+    }
+    & #feed {
+      width: calc(100% - 20px);
+      padding-block: 15px 4px;
+    }
+    & .post {
+      max-width: 93%;
+    }
+    & .action {
+      padding: 8px 10px;
+    }
+    & .composer {
+      gap: 5px;
+    }
+    & #rail {
+      padding: 16px 10px;
+    }
+  }
+}
+
+/* Telegram — clear sky, circular navigation, low tails and a floating send key. */
+:root[data-layout='telegram'] {
+  --wall:
+    radial-gradient(ellipse at 14% 96%, #bae3ce, transparent 65%),
+    linear-gradient(140deg, #99cff5, #d5e6f4 48%, #c5deec 66%, #abd0ef);
+  --pattern: url('/sky.svg') center / 365px auto repeat;
+  --line-art: #28598822;
+  --outgoing: color-mix(in srgb, var(--accent) 7%, #e7ffdb);
+  --sky: #1679b6;
+  &[data-mode='dark'] {
+    --wall: radial-gradient(ellipse at 90% 10%, #263f58, transparent 68%), #0e1c2a;
+    --line-art: #91c8ff20;
+    --surface: #182633;
+    --outgoing: color-mix(in srgb, var(--accent) 12%, #234465);
+  }
+  & #gate {
+    background: var(--wall);
+  }
+  & .brand img {
+    border-radius: 50%;
+  }
+  & #tabs::before {
+    background: var(--sky);
+    border-radius: 12px;
+  }
+  & #tabs .active {
+    color: white;
+  }
+  & #tabs button {
+    padding: 8px 10px;
+    gap: 11px;
+  }
+  & #tabs svg {
+    width: 38px;
+    height: 38px;
+    padding: 9px;
+    background: var(--sky);
+    color: white;
+    border-radius: 50%;
+  }
+  & #tabs button:nth-child(2) svg {
+    background: #df9132;
+  }
+  & #tabs button:nth-child(3) svg {
+    background: #8465cd;
+  }
+  & #tabs button:nth-child(4) svg {
+    background: #3aa58a;
+  }
+  & #tabs .active svg {
+    background: #fff3;
+  }
+  & #roster .device svg {
+    width: 32px;
+    height: 32px;
+    padding: 7px;
+    color: var(--accent);
+    background: var(--tint);
+    border-radius: 50%;
+  }
+  & .date {
+    border-radius: 20px;
+    background: #284f69a8;
+    color: white;
+  }
+  & .post {
+    border-radius: 16px 16px 16px 4px;
+  }
+  & .mine {
+    border-radius: 16px 16px 4px;
+  }
+  & .post::after {
+    bottom: 0;
+    clip-path: polygon(80% 0, 100% 0, 100% 100%, 0 100%, 45% 78%, 70% 45%);
+  }
+  & .fileicon {
+    background: var(--sky);
+    color: white;
+    border-radius: 50%;
+  }
+  & #dock {
+    padding-top: 5px;
+  }
+  & .composer {
+    margin-right: 62px;
+    padding: 6px 10px;
+    border-radius: 17px 17px 5px 17px;
+    border: none;
+    position: relative;
+    box-shadow: 0 2px 5px #11365826;
+  }
+  & #send {
+    position: absolute;
+    right: -62px;
+    bottom: 0;
+    width: 53px;
+    height: 53px;
+    background: var(--accent);
+    box-shadow: 0 2px 5px #11365826;
+  }
+  & #send:disabled {
+    opacity: 1;
+    background: var(--surface);
+    color: var(--accent);
+  }
+  @media (min-width: 970px) and (hover: hover) {
+    & .post {
+      max-width: calc(100% - 176px);
+    }
+    & .actions {
+      position: absolute;
+      left: calc(100% + 9px);
+      bottom: 0;
+      width: max-content;
+      border-radius: 22px;
+      padding: 2px 3px;
+      background: color-mix(in srgb, var(--surface) 74%, transparent);
+    }
+    & .mine .actions {
+      left: auto;
+      right: calc(100% + 9px);
+    }
+  }
+  @media (max-width: 740px) {
+    & .composer {
+      padding: 4px 7px;
+      margin-right: 56px;
+    }
+    & #send {
+      width: 49px;
+      height: 49px;
+      right: -56px;
+    }
+  }
+}
+
+/* WhatsApp — ink doodles on warm paper and a tightly grouped message footer. */
+:root[data-layout='whatsapp'] {
+  --wall: #efe9e1;
+  --pattern: url('/doodles.svg') center / 308px auto repeat;
+  --line-art: #795e401b;
+  --outgoing: color-mix(in srgb, var(--accent) 6%, #dfffd0);
+  --bar: #09695c;
+  &[data-mode='dark'] {
+    --wall: #0b151b;
+    --line-art: #b3d6ce1a;
+    --surface: #1d2c34;
+    --outgoing: color-mix(in srgb, var(--accent) 9%, #03483f);
+    --bar: #173832;
+  }
+  & #gate {
+    background: linear-gradient(var(--bar) 28%, var(--wall) 28%);
+  }
+  & header {
+    background: var(--bar);
+    color: #fff;
+  }
+  & header .icon,
+  & #sync:not(.off),
+  & #lockNow {
+    color: #e2fffa;
+  }
+  & #sync.off {
+    color: #ffdaa2;
+  }
+  & header .icon:hover {
+    background: #fff2;
+  }
+  & #search {
+    background: var(--surface);
+    color: var(--sub);
+  }
+  & #tabs::before {
+    border-radius: 28px;
+  }
+  & #tabs button {
+    border-radius: 28px;
+  }
+  & #roster .device {
+    border-bottom: 1px solid var(--line);
+    padding-block: 15px;
+  }
+  & .date {
+    border-radius: 7px;
+    padding: 5px 12px;
+  }
+  & .post {
+    border-radius: 0 10px 10px;
+    padding: 7px 10px 3px;
+    margin-bottom: 11px;
+  }
+  & .mine {
+    border-radius: 10px 0 10px 10px;
+  }
+  & .post::after {
+    top: 0;
+    clip-path: polygon(0 0, 100% 0, 100% 100%);
+  }
+  & .meta time {
+    position: absolute;
+    bottom: 10px;
+    right: 12px;
+    padding: 0;
+  }
+  & .actions {
+    align-self: flex-start;
+    margin-right: 45px;
+  }
+  & .filecard {
+    padding: 9px;
+    background: #001f3410;
+    border-radius: 7px;
+  }
+  & .fileicon {
+    padding: 8px;
+    border-radius: 6px;
+  }
+  & .thumb {
+    border-radius: 6px;
+  }
+  & #dock {
+    background: var(--muted);
+    padding: 10px 0 max(10px, env(safe-area-inset-bottom));
+  }
+  & .composer {
+    border-radius: 27px;
+    padding: 5px 6px 5px 12px;
+    gap: 7px;
+    border: none;
+  }
+  & #send {
+    background: var(--accent);
+  }
+  & #send svg {
+    transform: rotate(44deg);
+  }
+  @media (max-width: 740px) {
+    & #dock {
+      background: transparent;
+    }
+    & .composer {
+      padding-left: 7px;
+      gap: 4px;
+    }
+    & .meta time {
+      bottom: 12px;
+    }
+  }
+}
