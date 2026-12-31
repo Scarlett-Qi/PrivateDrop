@@ -85,6 +85,31 @@
   --ink: #101d27;
   --my-bubble: color-mix(in srgb, var(--accent) 21%, var(--surface));
 }
+/* Deeper theme tinting for classic, float, journal and compact layouts.
+   Telegram and WhatsApp keep the neutral base tokens above to stay closer to their originals. */
+:root:not([data-layout='telegram'], [data-layout='whatsapp']) {
+  --sub: #4b5f6a;
+  --line: color-mix(in srgb, var(--accent) 18%, #dce4e7);
+  --muted: color-mix(in srgb, var(--accent) 10%, #eef3f4);
+  --hover: color-mix(in srgb, var(--accent) 14%, #e8eeee);
+  --bg: color-mix(in srgb, var(--accent) 8%, var(--canvas));
+  --tint: color-mix(in srgb, var(--accent) 11%, var(--surface));
+  --tint-edge: color-mix(in srgb, var(--accent) 34%, var(--surface));
+  --my-bubble: color-mix(in srgb, var(--accent) 22%, var(--surface));
+  --my-text: color-mix(in srgb, var(--accent) 32%, var(--text));
+  --focus: color-mix(in srgb, var(--accent) 62%, var(--surface));
+}
+:root[data-mode='dark']:not([data-layout='telegram'], [data-layout='whatsapp']) {
+  --sub: #b4c2d0;
+  --line: color-mix(in srgb, var(--accent) 18%, #344351);
+  --muted: color-mix(in srgb, var(--accent) 11%, #25323f);
+  --hover: color-mix(in srgb, var(--accent) 16%, #30404e);
+  --bg: color-mix(in srgb, var(--accent) 9%, var(--canvas));
+  --tint: color-mix(in srgb, var(--accent) 18%, var(--surface));
+  --tint-edge: color-mix(in srgb, var(--accent) 38%, var(--surface));
+  --my-bubble: color-mix(in srgb, var(--accent) 28%, var(--surface));
+  --my-text: color-mix(in srgb, var(--accent) 32%, var(--text));
+}
 body,
 h1,
 h2,
