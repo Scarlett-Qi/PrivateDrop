@@ -240,8 +240,10 @@
   & #gate {
     background: var(--wall);
   }
-  & .brand img {
+  & .brand img,
+  & .brand .logo {
     border-radius: 50%;
+    overflow: hidden;
   }
   & #tabs::before {
     background: var(--sky);
