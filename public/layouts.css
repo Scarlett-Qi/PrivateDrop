@@ -580,7 +580,8 @@
     font-size: 18px;
     margin: 0 6px 23px;
   }
-  & .brand img {
+  & .brand img,
+  & .brand .logo {
     width: 28px;
     height: 28px;
   }
