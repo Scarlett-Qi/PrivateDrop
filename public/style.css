@@ -288,8 +288,7 @@ p,
   letter-spacing: -0.8px;
   gap: 10px;
 }
-.brand img,
-.flight {
+.brand img {
   filter: var(--illustration);
 }
 .brand img,
@@ -322,7 +321,22 @@ p,
 }
 .flight {
   width: 124%;
+  height: auto;
   margin: 22px -12%;
+  --fl-top-a: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  --fl-top-b: color-mix(in srgb, var(--accent) 44%, var(--surface));
+  --fl-mid-a: var(--accent);
+  --fl-mid-b: color-mix(in srgb, var(--accent) 72%, var(--text));
+  --fl-deep: color-mix(in srgb, var(--accent) 52%, var(--text));
+  --fl-line: var(--accent);
+}
+.intro .flight {
+  --fl-top-a: #fff;
+  --fl-top-b: color-mix(in srgb, var(--bright) 58%, #fff);
+  --fl-mid-a: var(--bright);
+  --fl-mid-b: color-mix(in srgb, var(--solid) 78%, var(--bright));
+  --fl-deep: color-mix(in srgb, var(--solid) 72%, #000);
+  --fl-line: var(--bright);
 }
 .intro p {
   color: #e4edf0;
@@ -596,10 +610,15 @@ header {
   text-align: center;
   padding: 26px 0;
 }
-.empty img {
+.empty img,
+.empty .flight {
   width: min(236px, 62vw);
+  height: auto;
   display: block;
   margin: 0 auto 13px;
+  filter: drop-shadow(0 9px 8px color-mix(in srgb, var(--accent) 14%, transparent));
+}
+.empty img {
   filter: var(--illustration)
     drop-shadow(0 9px 8px color-mix(in srgb, var(--accent) 14%, transparent));
 }
@@ -951,7 +970,7 @@ canvas {
   .intro p {
     display: none;
   }
-  .flight {
+  .intro .flight {
     position: absolute;
     right: -7%;
     width: 60%;
