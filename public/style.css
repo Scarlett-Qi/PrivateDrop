@@ -292,13 +292,33 @@ p,
 .flight {
   filter: var(--illustration);
 }
-.brand img {
+.brand img,
+.brand .logo {
   width: 36px;
   height: 36px;
 }
-.intro .brand img {
+.logo-bg {
+  fill: var(--accent);
+}
+.logo-plane {
+  fill: var(--ink);
+}
+.logo-fold {
+  fill: color-mix(in srgb, var(--ink) 60%, var(--accent));
+}
+.intro .brand img,
+.intro .brand .logo {
   background: #ffffff1a;
   border-radius: 11px;
+}
+.intro .logo-bg {
+  fill: var(--solid);
+}
+.intro .logo-plane {
+  fill: #fff;
+}
+.intro .logo-fold {
+  fill: color-mix(in srgb, #fff 60%, var(--solid));
 }
 .flight {
   width: 124%;
@@ -919,7 +939,8 @@ canvas {
   .intro .brand {
     font-size: 18px;
   }
-  .intro .brand img {
+  .intro .brand img,
+  .intro .brand .logo {
     width: 30px;
     height: 30px;
   }
